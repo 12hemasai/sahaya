@@ -1,73 +1,115 @@
 # SAHAYA
 
-SAHAYA is an English-only voice companion for older adults in India. VANI helps with everyday questions and reminders using English text, speech recognition, and spoken replies.
+SAHAYA is a voice companion for older adults in India. Its assistant, **VANI**, helps with medicine reminders, everyday phone questions and emergencies. It works in **English and Telugu**, including mixed Telugu-English speech such as "8 ki BP tablet gurthu cheyyi".
 
-## Run locally
+## Run in one command
 
-1. Install Node.js 24.9 or newer. Ollama is optional and is needed only for open-ended AI answers.
-2. In the SAHAYA folder, run:
+```sh
+docker compose up
+```
 
-   ```sh
-   npm start
-   ```
+Then open **<http://localhost:4173>**.
 
-3. Open [http://127.0.0.1:4173](http://127.0.0.1:4173) and create an account. The account name, passphrase, and preferred name are required; age is optional.
-4. To enable local AI answers, install [Ollama](https://ollama.com/), then run:
+No `.env` file and no API keys are needed. Your data (the SQLite database) is kept in the `sahaya-data` Docker volume, so it survives restarts and rebuilds. From another device on the same network, open `http://<this computer's IP>:4173`.
 
-   ```sh
-   ollama pull qwen3:4b
-   ```
+> **Windows:** Docker Desktop needs WSL2. If it says "Virtual Machine Platform not enabled", run `wsl --install` in an administrator terminal, restart the computer, then open Docker Desktop once before `docker compose up`.
 
-   Ollama must remain running while you use AI chat. A smaller model such as `qwen3:1.7b` may suit a computer with less memory.
+### Optional voice and AI (Compose profiles)
 
-SAHAYA creates `data/sahaya.sqlite` on first start. Copy `.env.example` to `.env` to change the database path, Ollama model, voice settings, or local server port. No npm dependencies are required.
+The heavy services are **not started by default**:
 
-To run SAHAYA publicly (Docker, HTTPS, the self-hosted voice service), see [DEPLOY.md](DEPLOY.md).
+```sh
+docker compose --profile voice up              # + natural voice: Indic Parler-TTS (several GB download)
+docker compose --profile ai up                 # + AI chat: Ollama, downloads qwen3:1.7b once
+docker compose --profile voice --profile ai up # both
+```
 
-## Accounts and privacy
+Without them, nothing breaks:
 
-- Passwords are stored as salted, scrypt-derived hashes. Session tokens are random, stored hashed in SQLite, and sent in `HttpOnly`, `SameSite=Strict` cookies. API writes check the request origin and account attempts are rate-limited.
-- Profile settings, reminders, reminder history, and optional trusted-contact details are stored in the local SQLite database and scoped to the signed-in account. Conversation text is kept in the current browser session only; it is not saved to the database. Raw microphone audio is not recorded or stored by SAHAYA.
-- The database is **not encrypted at rest**. Keep the computer and database file protected, back it up securely, and do not put real personal information into a public demo. Deleting an account in Profile removes its associated records.
-- The default server listens only on `127.0.0.1`. Do not expose the built-in HTTP server directly to the internet. Remote use needs an HTTPS reverse proxy, `NODE_ENV=production` (Secure cookies and HSTS), `PUBLIC_ORIGIN`, `TRUST_PROXY=true`, and protected, backed-up storage. `docker-compose.yml` sets this up with an optional Caddy HTTPS proxy; see [DEPLOY.md](DEPLOY.md). There is no family-member account.
-- A trusted contact is optional. Contact information is saved only after you confirm consent. A conversation excerpt is shared only after you enable that permission and choose Share; your device's share sheet or clipboard lets you choose where to send it. There is no remote family portal or automatic scam-detection/alert feature.
-- Chat requests are sent to the Ollama server configured for SAHAYA (localhost by default). SAHAYA does not provide a hosted AI service or use a paid AI API.
-- Never share an OTP, UPI PIN, password, or other secret in conversation.
+| Feature | Without the optional part |
+|---|---|
+| VANI's voice | The device's own voice (browser speech), on by default |
+| Natural server voice (`voice` profile) | Profile → Services shows "Not set up. Using this device's voice." |
+| Open questions (`ai` profile) | VANI replies "AI chat is not set up." |
+| Current events (`SERPAPI_API_KEY`) | VANI replies "Search key not set." |
 
-## Voice
+See [DEPLOY.md](DEPLOY.md) for HTTPS, public hosting and CPU vs GPU for the voice model.
 
-- VANI's interface, speech recognition, and spoken replies use English. The username and passphrase are entered privately in the form and are never sent as conversation messages.
-- For continuous voice conversation, press **Allow microphone** once and grant browser permission. VANI listens while the app page is active, processes speech after a pause, speaks a reply, and resumes listening. Use the orb to interrupt spoken replies. A text-entry alternative is available.
-- **VANI's spoken voice is generated on the server**, so it sounds the same on every device. Each line uses the first source that works:
-  1. a pre-recorded clip in `public/audio/` for fixed phrases (welcome, greeting, common reminder lines; list in `tts-phrases.json`). Record them with `npm run audio:generate` once a server voice is configured. The service worker caches them for offline use;
-  2. the self-hosted voice service at `LOCAL_TTS_URL` (`tts-service/`, Indic Parler-TTS, bound to 127.0.0.1);
-  3. Sarvam Bulbul, when `SARVAM_API_KEY` is set (`SARVAM_TTS_EN_SPEAKER` overrides the default voice);
-  4. the browser's own voice, as a last fallback (turn it off with `SAHAYA_ALLOW_BROWSER_TTS=false`). It differs between devices.
-- Generated speech is cached on the server by text and voice (`TTS_CACHE_DIR`, default `data/tts-cache/`), so repeated phrases are not regenerated. Text sent to Sarvam leaves your server; the self-hosted voice keeps it on your machine.
-- With `SARVAM_API_KEY` set, speech recognition uses Sarvam Saaras. It uploads short audio segments after pauses; it is not realtime streaming. Audio is sent to Sarvam for processing and is not saved by SAHAYA. Review Sarvam's terms and retention policy before using it with private conversations.
-- Without Sarvam credentials, speech recognition requires the browser's `SpeechRecognition` feature (available in some browsers, commonly Chrome or Edge); that browser provider may receive speech, and SAHAYA cannot guarantee on-device processing.
-- Phones and tablets only allow the microphone on HTTPS pages (or `localhost`), so a deployment used from phones needs HTTPS.
-- Listening pauses when the page is hidden or microphone recognition fails; it is not background or wake-word listening. Microphone permission can be revoked in browser settings.
-- The opening logo animation respects reduced-motion settings. The companion orb reflects browser recognition, response processing, actual speech playback events, and errors.
+### Without Docker
 
-## Optional web search
+Install Node.js 24.9 or newer, then run `npm start` and open <http://127.0.0.1:4173>. There are no npm dependencies.
 
-- Copy `.env.example` to `.env` and add `SERPAPI_API_KEY` to enable web search for detected current-information questions. Search sends the question to SerpAPI; returned links are shown with the answer. Search results are external and may be incorrect. Without this key, those questions return an explicit setup error; ordinary local-Ollama chat remains available.
-- Provider keys stay on the server and are never returned by the integration-status endpoint or sent in frontend code. External provider usage, availability, and any fees are subject to each provider's terms. No provider credential is required for local accounts or reminders.
+## What works with zero keys
 
-## Reminders and alarms
+- **Register and log in.** Passwords are hashed with scrypt, and the session cookie is `HttpOnly` and `SameSite=Strict`. The cookie is marked `Secure` automatically on HTTPS, so login also works on plain `http://localhost` and on your local IP.
+- **Reminders by voice or by tapping.** Add, edit, snooze, mark taken and delete. VANI reads each result back aloud. Voice-added reminders open a review dialog first, so nothing is saved until you confirm.
+- **Reminder alerts.** A chime, an alert window, VANI speaking, and a browser notification if allowed. They fire while the app is open in a browser tab.
+- **Trusted contact and SOS.** Press the red **SOS** button, or say "help", "SOS" or "sahayam", to open an in-app family alert. It has Call (to the contact's phone), Send message (share sheet, SMS or copy), "call 112", and "I'm OK". Each alert is recorded and listed on Family Safety. SAHAYA does not send anything automatically.
+- **English / తెలుగు switch** for the interface and VANI's replies. Replies are spoken in Telugu when the device has a Telugu voice; otherwise in English.
+- **Simple mode** (the **Aa** button): large text, big buttons, and only the main controls. It is saved with your account.
 
-- Medicine and general reminders are stored server-side in SQLite with a time zone. You can create, edit, pause, resume, delete, and review reminder history. VANI asks you to review a voice-parsed reminder before saving it.
-- The app checks schedules while an authenticated page is open and can show an in-app alert and, with permission, a browser notification. The service worker caches the app shell; it does not schedule alarms, run a push service, or wake a closed browser. Browser/OS shutdown, sleep, and notification policies can delay or prevent alerts. Use the phone's Clock/Reminders app too for important medicine alarms.
-- A reminder companion is not a clinician. SAHAYA never chooses a medicine or dose, changes a prescription, or automatically records a medicine as taken.
+### Voice commands
+
+| | English | Telugu / mixed |
+|---|---|---|
+| Add a reminder | "Remind me to take my BP tablet every morning at 7 AM" | "8 ki BP tablet gurthu cheyyi", "రాత్రి 8 గంటలకు మందులు గుర్తు చేయి" |
+| Mark taken | "I took my BP tablet", "Mark it as done" | "tablet vesukunna", "మాత్ర వేసుకున్నాను" |
+| Snooze (a ringing reminder) | "Snooze", "Remind me again in 15 minutes" | "10 nimishalu tarvatha", "5 నిమిషాల తర్వాత" |
+| Today's reminders | "What reminders do I have today?" | "ivala reminders enti", "ఈరోజు గుర్తులు ఏంటి" |
+| SOS | "Help", "SOS", "Emergency" | "sahayam", "సహాయం", "కాపాడండి" |
+| Change a time | "Move my BP reminder to 9 pm" | |
+| Delete | "Delete my BP reminder" | |
+
+The microphone uses the browser's speech recognition: `en-IN`, or `te-IN` when the Telugu switch is on. This works in Chrome and Edge. Browsers only allow the microphone on `https://` pages or `http://localhost`, so phones need HTTPS (see DEPLOY.md). You can always type the same commands instead.
+
+## Environment variables
+
+All are optional. Copy `.env.example` to `.env` to change them. `.env` is git-ignored, and secrets are left blank in the example. Inside Docker, `HOST`, `PORT`, the database path and the service URLs are fixed by `docker-compose.yml`.
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `HOST`, `PORT` | `127.0.0.1`, `4173` | Where the server listens (`npm start`) |
+| `SAHAYA_DB_PATH` | `./data/sahaya.sqlite` | SQLite database file |
+| `TRUST_PROXY` | `false` | `true` behind an HTTPS reverse proxy: uses `X-Forwarded-*` headers |
+| `PUBLIC_ORIGIN` | | Public address (e.g. `https://sahaya.example.com`); changes are only accepted from it |
+| `OLLAMA_URL`, `OLLAMA_MODEL` | `http://127.0.0.1:11434`, `qwen3:4b` (Docker: `qwen3:1.7b`) | AI chat |
+| `SERPAPI_API_KEY` | | Web search for current events |
+| `SARVAM_API_KEY` | | Sarvam natural voice and English speech recognition |
+| `SARVAM_TTS_MODEL`, `SARVAM_TTS_EN_SPEAKER` | `bulbul:v4-flash` | Sarvam voice choice |
+| `LOCAL_TTS_URL` | (Docker: `http://tts:8001`) | Self-hosted Indic Parler-TTS service |
+| `LOCAL_TTS_VOICE`, `LOCAL_TTS_TIMEOUT_MS` | calm, clear voice; `60000` | Voice description and how long to wait for it |
+| `TTS_CACHE_DIR` | `./data/tts-cache` | Cache of generated speech (`off` to disable) |
+| `SAHAYA_ALLOW_BROWSER_TTS` | `true` | The browser's own voice as the last fallback |
+| `TTS_DEVICE`, `TTS_VOICE_DESCRIPTION`, `TTS_MODEL_ID`, `TTS_MAX_CHARS`, `HF_TOKEN` | | Settings for the voice service container |
+
+Blank values and obvious placeholders (`your-…-here`) count as "not set".
+
+## VANI's voice, in order
+
+1. A pre-recorded clip in `public/audio/` for fixed phrases (`tts-phrases.json`). Record them with `npm run audio:generate` once a server voice works. The service worker caches the clips for offline use.
+2. The self-hosted voice service (`--profile voice`). It is skipped automatically when it's not running.
+3. Sarvam, if `SARVAM_API_KEY` is set.
+4. The device's own browser voice.
+
+Generated speech is cached by text and voice, so a phrase is generated only once.
+
+## Privacy
+
+- Reminders, history, trusted contact and SOS alerts are stored in SQLite and visible only to the signed-in account. Deleting the account deletes them.
+- Conversation text stays in the browser session and isn't saved to the database. SAHAYA doesn't record or store microphone audio.
+- The browser's speech recognition may send audio to the browser maker (for example Google in Chrome). Sarvam and SerpAPI, when configured, receive the text or audio you send them.
+- The database is **not encrypted at rest**. Don't put real personal information into a public demo.
+- SAHAYA is not a clinician. It never chooses a medicine or dose. "Taken" is only recorded when you say it or tap it.
+- Never share an OTP, UPI PIN or password in conversation.
 
 ## Test
 
 ```sh
-npm run check
-npm test
+npm run check     # syntax check of every source file
+npm test          # unit tests: accounts, reminders, SOS, Telugu/English commands, voice layer
+npm run test:api  # starts throwaway servers and tests every API endpoint over HTTP (no keys needed)
 ```
 
-`npm test` includes the voice layer (provider order, fallbacks, caching) with fake providers; no voice service or API key is needed.
+## How it was built
 
-The SQLite database and local AI are independent: accounts/reminders work without Ollama; open-ended conversational answers require the model to be installed and running.
+This project was built hands-free with [Wispr Flow](https://wisprflow.ai/) voice dictation.

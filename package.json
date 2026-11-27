@@ -2,7 +2,7 @@
   "name": "sahaya",
   "version": "1.0.0",
   "private": true,
-  "description": "An English-language voice companion with self-hosted accounts and reminders.",
+  "description": "A voice companion for older adults in India (English and Telugu): reminders, SOS family alerts and everyday help.",
   "scripts": {
     "start": "node --env-file-if-exists=.env server.js",
     "test": "node --test",
