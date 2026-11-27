@@ -35,6 +35,18 @@ test("reports provider configuration without exposing credentials", () => {
   assert.equal(JSON.stringify(status).includes("private-test-key"), false);
 });
 
+test("treats blank or placeholder keys copied from .env.example as not set", () => {
+  for (const value of ["", "  ", "your-sarvam-key-here", "your_key", "<key>", "changeme", "xxxx"]) {
+    assert.equal(integrations.isRealKey(value), false, JSON.stringify(value));
+  }
+  assert.equal(integrations.isRealKey("sk_live_1234567890"), true);
+  process.env.SARVAM_API_KEY = "your-sarvam-key-here";
+  process.env.SERPAPI_API_KEY = "your-serpapi-key-here";
+  const status = integrations.getIntegrationStatus();
+  assert.equal(status.speechToText.configured, false);
+  assert.equal(status.search.configured, false);
+});
+
 test("fails explicitly when SerpAPI credentials are absent", async () => {
   delete process.env.SERPAPI_API_KEY;
   await assert.rejects(

@@ -12,13 +12,24 @@ class IntegrationError extends Error {
   }
 }
 
+// A key counts as set only if it is not blank and not an obvious placeholder copied from .env.example
+// ("your-key-here", "<key>", "changeme"), so a copied example file never breaks the zero-key setup.
+function isRealKey(value) {
+  const key = String(value ?? "").trim();
+  return Boolean(key) && !/^your[-_]|[-_]here$|^<.*>$|^(?:changeme|placeholder|xxx+)$/i.test(key);
+}
+
 function isSarvamConfigured() {
-  return Boolean(process.env.SARVAM_API_KEY?.trim());
+  return isRealKey(process.env.SARVAM_API_KEY);
+}
+
+function isSearchConfigured() {
+  return isRealKey(process.env.SERPAPI_API_KEY);
 }
 
 function getIntegrationStatus() {
   return {
-    search: { configured: Boolean(process.env.SERPAPI_API_KEY?.trim()), provider: "SerpAPI" },
+    search: { configured: isSearchConfigured(), provider: "SerpAPI" },
     speechToText: { configured: isSarvamConfigured(), provider: "Sarvam Saaras v4", language: ENGLISH_LOCALE, mode: "short audio upload, not realtime streaming" },
     textToSpeech: { configured: isSarvamConfigured(), provider: "Sarvam Bulbul v4 Flash", language: ENGLISH_LOCALE },
   };
@@ -52,7 +63,7 @@ async function searchWeb(query, _language = ENGLISH_LOCALE, fetchImpl = fetch) {
   if (typeof query !== "string" || !query.trim() || query.trim().length > 500) {
     throw new IntegrationError("Search query must be 500 characters or fewer.", 400);
   }
-  const apiKey = process.env.SERPAPI_API_KEY?.trim();
+  const apiKey = isSearchConfigured() ? process.env.SERPAPI_API_KEY.trim() : "";
   if (!apiKey) throw providerKeyError("SerpAPI search", "SERPAPI_API_KEY");
 
   const url = new URL(SERPAPI_ENDPOINT);
@@ -160,7 +171,9 @@ function needsWebSearch(message) {
 module.exports = {
   IntegrationError,
   getIntegrationStatus,
+  isRealKey,
   isSarvamConfigured,
+  isSearchConfigured,
   needsWebSearch,
   searchWeb,
   synthesizeSpeech,

@@ -29,13 +29,13 @@ from parler_tts import ParlerTTSForConditionalGeneration
 from pydantic import BaseModel, Field
 from transformers import AutoTokenizer
 
-MODEL_ID = os.environ.get("TTS_MODEL_ID", "ai4bharat/indic-parler-tts")
+# docker-compose passes unset settings as empty strings, so empty values fall back to the defaults too.
+MODEL_ID = os.environ.get("TTS_MODEL_ID") or "ai4bharat/indic-parler-tts"
 DEVICE = os.environ.get("TTS_DEVICE") or ("cuda:0" if torch.cuda.is_available() else "cpu")
-DEFAULT_DESCRIPTION = os.environ.get(
-    "TTS_VOICE_DESCRIPTION",
-    "Mary speaks slowly and warmly in a calm, clear voice. The recording is very clear with no background noise.",
+DEFAULT_DESCRIPTION = os.environ.get("TTS_VOICE_DESCRIPTION") or (
+    "Mary speaks slowly and warmly in a calm, clear voice. The recording is very clear with no background noise."
 )
-MAX_CHARS = int(os.environ.get("TTS_MAX_CHARS", "1200"))
+MAX_CHARS = int(os.environ.get("TTS_MAX_CHARS") or "1200")
 CHUNK_CHARS = 220  # Parler-TTS sounds best on sentence-sized pieces
 PAUSE_SECONDS = 0.18
 

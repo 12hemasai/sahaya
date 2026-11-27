@@ -509,7 +509,7 @@ async function handleChat(request, response, user) {
   let searchResults = [];
   const latest = messages[messages.length - 1].content;
   if (integrations.needsWebSearch(latest)) {
-    if (!process.env.SERPAPI_API_KEY?.trim()) {
+    if (!integrations.isSearchConfigured()) {
       sendNotice(response, "search-not-set", SEARCH_NOT_SET);
       return;
     }
@@ -657,7 +657,7 @@ server.listen(PORT, HOST, async () => {
   const voiceList = voice.providers.map((provider) => `${provider.label}${provider.available === false ? " (not reachable)" : ""}`);
   console.log(`Voice: ${[...voiceList, ...(voice.browserFallback ? ["browser speech"] : [])].join(" -> ") || "none"}`);
   console.log(`AI chat (${MODEL} at ${OLLAMA_URL}): ${ai.available ? "ready" : ai.setUp ? "model not downloaded yet" : "not set up"}`);
-  console.log(`Web search: ${process.env.SERPAPI_API_KEY?.trim() ? "ready" : "search key not set"}`);
+  console.log(`Web search: ${integrations.isSearchConfigured() ? "ready" : "search key not set"}`);
   if (!["127.0.0.1", "::1", "localhost"].includes(HOST)) {
     console.log(`Open http://localhost:${PORT} on this computer, or http://<this computer's IP>:${PORT} on the same network.`);
     console.log("This is plain HTTP: use HTTPS (see DEPLOY.md) before exposing it to the internet. Phones need HTTPS for the microphone.");

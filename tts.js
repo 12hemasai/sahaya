@@ -92,7 +92,7 @@ function createSarvamProvider(env, fetchImpl) {
     id: "sarvam",
     label: "Sarvam Bulbul",
     voice: `${env.SARVAM_TTS_MODEL || "bulbul:v4-flash"}/${env.SARVAM_TTS_EN_SPEAKER || "meera"}`,
-    configured: Boolean(String(env.SARVAM_API_KEY || "").trim()),
+    configured: integrations.isRealKey(env.SARVAM_API_KEY),
     async synthesize(text) {
       const audio = await integrations.synthesizeSpeech(text, "en-IN", fetchImpl);
       return { audio, contentType: detectAudioType(audio) || "audio/wav" };

@@ -42,6 +42,8 @@ services:
       TTS_DEVICE: ${TTS_DEVICE:-}
       TTS_VOICE_DESCRIPTION: ${TTS_VOICE_DESCRIPTION:-}
       HF_TOKEN: ${HF_TOKEN:-}
+      TTS_MODEL_ID: ${TTS_MODEL_ID:-ai4bharat/indic-parler-tts}
+      TTS_MAX_CHARS: ${TTS_MAX_CHARS:-1200}
     volumes:
       - tts-models:/models
 
