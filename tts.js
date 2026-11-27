@@ -1,0 +1,210 @@
+"use strict";
+
+// Server-side text-to-speech layer.
+//
+// Providers are tried in order, and the first one that succeeds is used:
+//   1. "local":  a self-hosted voice service (tts-service/, Indic Parler-TTS) at LOCAL_TTS_URL
+//   2. "sarvam": Sarvam Bulbul, when SARVAM_API_KEY is set
+// If no server provider is configured or all of them fail, callers get a 503 and the browser's
+// own speech is used as the last fallback (unless SAHAYA_ALLOW_BROWSER_TTS=false).
+//
+// Generated audio is cached by provider + voice + text, in memory and (optionally) on disk,
+// so repeated phrases are never generated twice.
+
+const crypto = require("node:crypto");
+const fs = require("node:fs");
+const path = require("node:path");
+const integrations = require("./integrations");
+
+const MAX_TEXT_LENGTH = 2500;
+const DEFAULT_LOCAL_VOICE = "Mary speaks slowly and warmly in a calm, clear voice. The recording is very clear with no background noise.";
+const EXTENSIONS = { "audio/mpeg": "mp3", "audio/wav": "wav", "audio/ogg": "ogg" };
+
+class TtsError extends Error {
+  constructor(message, statusCode = 503) {
+    super(message);
+    this.name = "TtsError";
+    this.statusCode = statusCode;
+  }
+}
+
+function isFalsy(value) {
+  return /^(0|false|no|off)$/i.test(String(value ?? "").trim());
+}
+
+function normalizeText(text) {
+  return String(text ?? "").replace(/\s+/g, " ").trim();
+}
+
+// Identifies audio by its first bytes, so a provider can never make the server send a non-audio file.
+function detectAudioType(buffer) {
+  if (!Buffer.isBuffer(buffer) || buffer.length < 4) return null;
+  if (buffer.toString("ascii", 0, 4) === "RIFF" && buffer.length >= 12 && buffer.toString("ascii", 8, 12) === "WAVE") return "audio/wav";
+  if (buffer.toString("ascii", 0, 3) === "ID3") return "audio/mpeg";
+  if (buffer[0] === 0xff && (buffer[1] & 0xe0) === 0xe0) return "audio/mpeg";
+  if (buffer.toString("ascii", 0, 4) === "OggS") return "audio/ogg";
+  return null;
+}
+
+function createLocalProvider(env, fetchImpl) {
+  const url = String(env.LOCAL_TTS_URL || "").trim().replace(/\/+$/, "");
+  const timeoutMs = Number.parseInt(env.LOCAL_TTS_TIMEOUT_MS || "", 10) || 60_000;
+  const voice = String(env.LOCAL_TTS_VOICE || "").trim() || DEFAULT_LOCAL_VOICE;
+  return {
+    id: "local",
+    label: "Indic Parler-TTS (self-hosted)",
+    voice,
+    configured: Boolean(url),
+    async synthesize(text) {
+      let response;
+      try {
+        response = await fetchImpl(`${url}/synthesize`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ text, voice, format: "mp3" }),
+          signal: AbortSignal.timeout(timeoutMs),
+        });
+      } catch (error) {
+        throw new TtsError(error.name === "TimeoutError" ? "The local voice service timed out." : "Could not connect to the local voice service.");
+      }
+      if (!response.ok) throw new TtsError(`The local voice service failed (HTTP ${response.status}).`);
+      const audio = Buffer.from(await response.arrayBuffer());
+      const contentType = detectAudioType(audio);
+      if (!contentType || audio.length > 12 * 1024 * 1024) throw new TtsError("The local voice service returned invalid audio.");
+      return { audio, contentType };
+    },
+  };
+}
+
+function createSarvamProvider(env, fetchImpl) {
+  return {
+    id: "sarvam",
+    label: "Sarvam Bulbul",
+    voice: `${env.SARVAM_TTS_MODEL || "bulbul:v4-flash"}/${env.SARVAM_TTS_EN_SPEAKER || "meera"}`,
+    configured: Boolean(String(env.SARVAM_API_KEY || "").trim()),
+    async synthesize(text) {
+      const audio = await integrations.synthesizeSpeech(text, "en-IN", fetchImpl);
+      return { audio, contentType: detectAudioType(audio) || "audio/wav" };
+    },
+  };
+}
+
+function createTts({
+  env = process.env,
+  fetchImpl = fetch,
+  cacheDir = null,
+  memoryLimitBytes = 32 * 1024 * 1024,
+} = {}) {
+  const providers = [createLocalProvider(env, fetchImpl), createSarvamProvider(env, fetchImpl)].filter((provider) => provider.configured);
+  const browserFallback = !isFalsy(env.SAHAYA_ALLOW_BROWSER_TTS);
+  const memory = new Map(); // key -> { audio, contentType }, oldest first
+  const pending = new Map(); // key -> Promise, so concurrent requests for the same phrase generate once
+  let memoryBytes = 0;
+  let diskReady = false;
+
+  function cacheKey(provider, text) {
+    return crypto.createHash("sha256").update(`${provider.id}\n${provider.voice}\n${text}`).digest("hex");
+  }
+
+  function rememberInMemory(key, entry) {
+    if (entry.audio.length > memoryLimitBytes) return;
+    if (memory.has(key)) {
+      memoryBytes -= memory.get(key).audio.length;
+      memory.delete(key);
+    }
+    memory.set(key, entry);
+    memoryBytes += entry.audio.length;
+    for (const [oldKey, oldEntry] of memory) {
+      if (memoryBytes <= memoryLimitBytes) break;
+      memory.delete(oldKey);
+      memoryBytes -= oldEntry.audio.length;
+    }
+  }
+
+  function readFromMemory(key) {
+    const entry = memory.get(key);
+    if (!entry) return null;
+    memory.delete(key); // move to the newest position
+    memory.set(key, entry);
+    return entry;
+  }
+
+  function readFromDisk(key) {
+    if (!cacheDir) return null;
+    for (const [contentType, extension] of Object.entries(EXTENSIONS)) {
+      try {
+        const audio = fs.readFileSync(path.join(cacheDir, `${key}.${extension}`));
+        if (detectAudioType(audio) === contentType) return { audio, contentType };
+      } catch { /* not cached in this format */ }
+    }
+    return null;
+  }
+
+  function writeToDisk(key, entry) {
+    if (!cacheDir) return;
+    try {
+      if (!diskReady) {
+        fs.mkdirSync(cacheDir, { recursive: true });
+        diskReady = true;
+      }
+      const file = path.join(cacheDir, `${key}.${EXTENSIONS[entry.contentType] || "bin"}`);
+      fs.writeFileSync(`${file}.tmp`, entry.audio);
+      fs.renameSync(`${file}.tmp`, file);
+    } catch (error) {
+      console.warn(`Could not write the voice cache: ${error.message}`);
+    }
+  }
+
+  async function fromProvider(provider, text) {
+    const key = cacheKey(provider, text);
+    const cached = readFromMemory(key) || readFromDisk(key);
+    if (cached) {
+      rememberInMemory(key, cached);
+      return { ...cached, provider: provider.id, cached: true };
+    }
+    if (!pending.has(key)) {
+      pending.set(key, provider.synthesize(text)
+        .then((entry) => {
+          rememberInMemory(key, entry);
+          writeToDisk(key, entry);
+          return entry;
+        })
+        .finally(() => pending.delete(key)));
+    }
+    const entry = await pending.get(key);
+    return { ...entry, provider: provider.id, cached: false };
+  }
+
+  async function synthesize(rawText) {
+    const text = normalizeText(rawText);
+    if (!text || text.length > MAX_TEXT_LENGTH) {
+      throw new TtsError(`Text to speak must be between 1 and ${MAX_TEXT_LENGTH.toLocaleString("en")} characters.`, 400);
+    }
+    if (!providers.length) {
+      throw new TtsError("No server voice is configured. Set LOCAL_TTS_URL or SARVAM_API_KEY in .env.", 503);
+    }
+    const failures = [];
+    for (const provider of providers) {
+      try {
+        return await fromProvider(provider, text);
+      } catch (error) {
+        failures.push(`${provider.id}: ${error.message}`);
+      }
+    }
+    console.warn(`All server voices failed. ${failures.join(" | ")}`);
+    throw new TtsError("VANI's voice is unavailable right now.", 503);
+  }
+
+  function status() {
+    return {
+      configured: providers.length > 0,
+      providers: providers.map(({ id, label }) => ({ id, label })),
+      browserFallback,
+      language: "en-IN",
+    };
+  }
+
+  return { synthesize, status };
+}
+
+module.exports = { createTts, detectAudioType, normalizeText, TtsError };

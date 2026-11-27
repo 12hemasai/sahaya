@@ -1,0 +1,19 @@
+# Secrets: never commit real settings or keys
+.env
+.env.*
+!.env.example
+
+# Local data: SQLite database, voice cache, backups
+/data/
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+*.zip
+
+# Generated / installed
+node_modules/
+__pycache__/
+*.pyc
+
+# Local tool settings
+.claude/settings.local.json

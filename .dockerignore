@@ -1,0 +1,10 @@
+.env
+.git
+data
+node_modules
+tests
+tts-service
+*.zip
+*.sqlite*
+Caddyfile
+docker-compose*.yml

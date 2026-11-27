@@ -1,0 +1,14 @@
+{
+  "description": "Fixed phrases VANI speaks. Run `npm run audio:generate` to record them as MP3 files in public/audio/. The text must match what app.js speaks (case, spacing and apostrophe style are ignored).",
+  "phrases": [
+    { "id": "welcome-to-vani", "text": "Welcome to Vani" },
+    { "id": "greeting", "text": "Hello! I’m VANI. Ask me about your phone, WhatsApp, or anything else." },
+    { "id": "reminder-taken", "text": "All right, I’ve marked it as completed." },
+    { "id": "reminder-skipped", "text": "All right, I’ve skipped this reminder." },
+    { "id": "reminder-deleted", "text": "The reminder was deleted." },
+    { "id": "no-reminders-to-cancel", "text": "There are no reminders to cancel." },
+    { "id": "several-reminders", "text": "You have several reminders. Choose the one you want to cancel from the list." },
+    { "id": "time-not-understood", "text": "I couldn’t understand the time. Please choose the correct time below." },
+    { "id": "choose-reminder-time", "text": "Choose when you’d like to be reminded." }
+  ]
+}

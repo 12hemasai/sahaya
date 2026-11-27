@@ -1,0 +1,19 @@
+{
+  "name": "SAHAYA — VANI",
+  "short_name": "SAHAYA",
+  "description": "An English-language companion for everyday digital learning and personal reminders.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#f5f7f1",
+  "theme_color": "#f5f7f1",
+  "lang": "en",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

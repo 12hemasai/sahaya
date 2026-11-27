@@ -1,0 +1,5 @@
+# Keep LF line endings in the repository and working copy so files work inside Linux containers.
+* text=auto eol=lf
+*.png binary
+*.mp3 binary
+*.zip binary

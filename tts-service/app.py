@@ -1,0 +1,125 @@
+"""SAHAYA voice service: Indic Parler-TTS behind a tiny HTTP API.
+
+Only server.js talks to this service. Run it bound to 127.0.0.1 (see the Dockerfile / docker-compose.yml),
+never on a public address.
+
+  GET  /health      -> {"status": "ok", "model": ..., "device": ...}
+  POST /synthesize  {"text": "...", "voice": "<voice description>", "format": "mp3" | "wav"} -> audio bytes
+
+Environment:
+  TTS_MODEL_ID           Hugging Face model id (default ai4bharat/indic-parler-tts)
+  TTS_DEVICE             "cpu", "cuda:0", ... (default: cuda:0 when a GPU is available, else cpu)
+  TTS_VOICE_DESCRIPTION  default voice description when a request does not send one
+  TTS_MAX_CHARS          longest text accepted (default 1200)
+"""
+
+import io
+import os
+import re
+import shutil
+import subprocess
+import threading
+
+import numpy as np
+import soundfile as sf
+import torch
+from fastapi import FastAPI, HTTPException
+from fastapi.responses import Response
+from parler_tts import ParlerTTSForConditionalGeneration
+from pydantic import BaseModel, Field
+from transformers import AutoTokenizer
+
+MODEL_ID = os.environ.get("TTS_MODEL_ID", "ai4bharat/indic-parler-tts")
+DEVICE = os.environ.get("TTS_DEVICE") or ("cuda:0" if torch.cuda.is_available() else "cpu")
+DEFAULT_DESCRIPTION = os.environ.get(
+    "TTS_VOICE_DESCRIPTION",
+    "Mary speaks slowly and warmly in a calm, clear voice. The recording is very clear with no background noise.",
+)
+MAX_CHARS = int(os.environ.get("TTS_MAX_CHARS", "1200"))
+CHUNK_CHARS = 220  # Parler-TTS sounds best on sentence-sized pieces
+PAUSE_SECONDS = 0.18
+
+model = ParlerTTSForConditionalGeneration.from_pretrained(MODEL_ID).to(DEVICE)
+model.eval()
+tokenizer = AutoTokenizer.from_pretrained(MODEL_ID)
+description_tokenizer = AutoTokenizer.from_pretrained(model.config.text_encoder._name_or_path)
+SAMPLE_RATE = model.config.sampling_rate
+generation_lock = threading.Lock()  # one generation at a time keeps memory use predictable
+
+app = FastAPI(title="SAHAYA voice service", docs_url=None, redoc_url=None)
+
+
+class SynthesizeRequest(BaseModel):
+    text: str = Field(min_length=1, max_length=2500)
+    voice: str | None = Field(default=None, max_length=500)
+    format: str = Field(default="mp3", pattern="^(mp3|wav)$")
+
+
+def split_text(text: str) -> list[str]:
+    sentences = re.split(r"(?<=[.!?।])\s+", text)
+    chunks, current = [], ""
+    for sentence in sentences:
+        if current and len(current) + len(sentence) + 1 > CHUNK_CHARS:
+            chunks.append(current)
+            current = sentence
+        else:
+            current = f"{current} {sentence}".strip()
+    if current:
+        chunks.append(current)
+    return chunks
+
+
+def generate(text: str, description: str) -> np.ndarray:
+    description_inputs = description_tokenizer(description, return_tensors="pt").to(DEVICE)
+    pause = np.zeros(int(SAMPLE_RATE * PAUSE_SECONDS), dtype=np.float32)
+    pieces = []
+    for chunk in split_text(text):
+        prompt_inputs = tokenizer(chunk, return_tensors="pt").to(DEVICE)
+        with torch.inference_mode():
+            generation = model.generate(
+                input_ids=description_inputs.input_ids,
+                attention_mask=description_inputs.attention_mask,
+                prompt_input_ids=prompt_inputs.input_ids,
+                prompt_attention_mask=prompt_inputs.attention_mask,
+            )
+        pieces.append(generation.cpu().numpy().squeeze().astype(np.float32))
+        pieces.append(pause)
+    return np.concatenate(pieces[:-1]) if pieces else np.zeros(1, dtype=np.float32)
+
+
+def to_wav(audio: np.ndarray) -> bytes:
+    buffer = io.BytesIO()
+    sf.write(buffer, audio, SAMPLE_RATE, format="WAV", subtype="PCM_16")
+    return buffer.getvalue()
+
+
+def to_mp3(wav: bytes) -> bytes | None:
+    if not shutil.which("ffmpeg"):
+        return None
+    result = subprocess.run(
+        ["ffmpeg", "-hide_banner", "-loglevel", "error", "-f", "wav", "-i", "pipe:0",
+         "-codec:a", "libmp3lame", "-b:a", "64k", "-f", "mp3", "pipe:1"],
+        input=wav, capture_output=True, check=False, timeout=60,
+    )
+    return result.stdout if result.returncode == 0 and result.stdout else None
+
+
+@app.get("/health")
+def health():
+    return {"status": "ok", "model": MODEL_ID, "device": DEVICE, "mp3": bool(shutil.which("ffmpeg"))}
+
+
+@app.post("/synthesize")
+def synthesize(request: SynthesizeRequest):
+    text = " ".join(request.text.split())
+    if not text or len(text) > MAX_CHARS:
+        raise HTTPException(status_code=413, detail=f"Text must be between 1 and {MAX_CHARS} characters.")
+    description = " ".join((request.voice or DEFAULT_DESCRIPTION).split())
+    with generation_lock:
+        audio = generate(text, description)
+    wav = to_wav(audio)
+    if request.format == "mp3":
+        mp3 = to_mp3(wav)
+        if mp3:
+            return Response(content=mp3, media_type="audio/mpeg")
+    return Response(content=wav, media_type="audio/wav")

@@ -1,0 +1,6 @@
+# PyTorch is installed separately in the Dockerfile (CPU or CUDA build).
+fastapi>=0.110,<1
+uvicorn>=0.29,<1
+numpy>=1.26,<3
+soundfile>=0.12,<1
+parler_tts @ git+https://github.com/huggingface/parler-tts.git

@@ -1,0 +1,456 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#f5f5f7" />
+    <title>SAHAYA — VANI Companion</title>
+    <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="./style.css" />
+  </head>
+  <body data-vani-state="idle">
+    <div class="opening" id="opening" aria-hidden="true">
+      <div class="opening-lockup">
+        <svg class="opening-mark" viewBox="0 0 180 180" fill="none">
+          <defs>
+            <linearGradient id="markGradient" x1="34" y1="54" x2="148" y2="132" gradientUnits="userSpaceOnUse">
+              <stop stop-color="#1e3a67" />
+              <stop offset=".5" stop-color="#587cae" />
+              <stop offset="1" stop-color="#c6a15b" />
+            </linearGradient>
+          </defs>
+          <path class="mark-path mark-left" pathLength="1" d="M90 78C81 68 72 61 62 61 45 61 33 74 33 91c0 21 19 39 57 56" />
+          <path class="mark-path mark-right" pathLength="1" d="M90 78c9-10 18-17 28-17 17 0 29 13 29 30 0 21-19 39-57 56" />
+          <path class="mark-path mark-wave" pathLength="1" d="M56 99h18l8-12q2-4 4 1l10 24q2 5 4 0l8-11q1-2 3-2h11" />
+          <path class="mark-sweep" pathLength="1" d="M56 99h18l8-12q2-4 4 1l10 24q2 5 4 0l8-11q1-2 3-2h11" />
+        </svg>
+        <div class="opening-wordmark" aria-label="Sahaya">Sahaya</div>
+      </div>
+    </div>
+
+    <div class="app-shell" id="appShell" hidden>
+      <header class="topbar">
+        <a class="brand" href="#home" data-route="home" aria-label="SAHAYA Home">
+          <span class="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 64 64" fill="none">
+              <path d="M32 23C27 17 21 14 16 14 8 14 3 20 3 29c0 11 10 20 29 29 19-9 29-18 29-29 0-9-5-15-13-15-5 0-11 3-16 9Z" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" />
+              <path d="M16 34h7l4-8 6 16 5-9h10" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          </span>
+          <span class="brand-copy">
+            <strong>SAHAYA</strong>
+            <small>Your companion at home</small>
+          </span>
+        </a>
+
+        <nav class="top-navigation" aria-label="Main navigation">
+          <button class="nav-link is-current" type="button" data-view-link="home" aria-current="page">Home</button>
+          <button class="nav-link" type="button" data-view-link="reminders">Reminders</button>
+          <button class="nav-link" type="button" data-view-link="family">Family Safety</button>
+          <button class="nav-link" type="button" data-view-link="profile">Profile</button>
+        </nav>
+      </header>
+
+      <main>
+        <section class="app-view home-view" id="homeView" aria-labelledby="welcomeTitle">
+          <div class="home-layout">
+            <div class="welcome-copy">
+              <p class="eyebrow"><span class="eyebrow-dot"></span>YOUR PERSONAL VOICE COMPANION · VANI</p>
+              <h1 id="welcomeTitle">Hello! I’m VANI</h1>
+              <p class="welcome-description" id="welcomeSubtitle">
+                Ask me about using your phone, WhatsApp, video calls, UPI payments, or suspicious messages.
+              </p>
+            </div>
+
+            <div class="companion-card">
+              <button class="voice-orb" id="voiceOrb" type="button" aria-label="Talk to VANI">
+                <span class="orb-aura"></span>
+                <span class="orb-ring"></span>
+                <span class="orb-ring orb-ring-two"></span>
+                <span class="orb-core">
+                  <svg viewBox="0 0 64 64" fill="none" aria-hidden="true">
+                    <path d="M14 33h8l5-13 9 25 5-14h9" stroke="currentColor" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round" />
+                  </svg>
+                </span>
+              </button>
+
+              <p class="orb-status" id="orbStatus" role="status" aria-live="polite">Tap to start talking</p>
+              <button class="microphone-button" id="microphoneButton" type="button">Start talking</button>
+              <p class="microphone-help" id="microphoneHelp">Allow microphone access when prompted.</p>
+            </div>
+
+            <div class="quick-topics" aria-label="Quick help topics">
+              <button type="button" class="topic-card" data-topic-prompt="How do I send a photo on WhatsApp?">
+                <span class="topic-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <rect x="3" y="3" width="18" height="18" rx="4" />
+                    <circle cx="8.5" cy="8.5" r="1.5" />
+                    <path d="m21 15-5-5L5 21" />
+                  </svg>
+                </span>
+                <span class="topic-label">WhatsApp Photos</span>
+              </button>
+
+              <button type="button" class="topic-card" data-topic-prompt="How do I make a video call?">
+                <span class="topic-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="m22 8-6 4 6 4V8Z" />
+                    <rect x="2" y="6" width="14" height="12" rx="3" />
+                  </svg>
+                </span>
+                <span class="topic-label">Video Calls</span>
+              </button>
+
+              <button type="button" class="topic-card" data-topic-prompt="How can I make a UPI payment safely?">
+                <span class="topic-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z" />
+                    <path d="m9 12 2 2 4-4" />
+                  </svg>
+                </span>
+                <span class="topic-label">UPI Safety</span>
+              </button>
+
+              <button type="button" class="topic-card" data-topic-prompt="How can I protect myself from phone scams?">
+                <span class="topic-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0Z" />
+                    <line x1="12" y1="9" x2="12" y2="13" />
+                    <line x1="12" y1="17" x2="12.01" y2="17" />
+                  </svg>
+                </span>
+                <span class="topic-label">Scam Awareness</span>
+              </button>
+            </div>
+
+            <div class="scan-panel" id="safetyAlertBanner" hidden>
+              <strong id="safetyAlertTitle">Safety reminder</strong>
+              <p id="safetyAlertText"></p>
+              <div class="form-actions">
+                <button class="primary-button" id="alertFamilyNowButton" type="button">Notify Family</button>
+                <button class="secondary-button" id="dismissSafetyBanner" type="button">Got It</button>
+              </div>
+            </div>
+
+            <div class="home-conversation" id="homeConversation" aria-live="polite"></div>
+
+            <details class="manual-entry" id="manualEntry">
+              <summary>Prefer to type your question?</summary>
+              <form class="composer" id="textForm">
+                <label class="sr-only" for="textInput">Type your question</label>
+                <input id="textInput" type="text" placeholder="Type your question here..." autocomplete="off" />
+                <button class="primary-button" id="sendButton" type="submit">Send</button>
+              </form>
+            </details>
+          </div>
+        </section>
+
+        <section class="app-view" id="remindersView" hidden aria-labelledby="remindersTitle">
+          <div class="screen-heading">
+            <button class="back-button" type="button" data-view-link="home" aria-label="Back">‹</button>
+            <div>
+              <p class="eyebrow">MEDICINES & DAILY SCHEDULES</p>
+              <h1 id="remindersTitle">Reminders</h1>
+            </div>
+          </div>
+          <p class="screen-description">VANI can remind you about medicines, appointments, and important tasks.</p>
+
+          <div class="screen-toolbar">
+            <button class="primary-button" id="openReminderModal" type="button">+ Add Reminder</button>
+          </div>
+
+          <div class="notification-controls">
+            <button class="secondary-button" id="enableNotificationsButton" type="button">Enable Notifications</button>
+            <span id="notificationStatusText">Browser notifications are currently off.</span>
+          </div>
+
+          <div class="reminder-list" id="reminderList"></div>
+
+          <div class="history-section">
+            <h2>Recent History</h2>
+            <div id="reminderHistoryList"></div>
+          </div>
+        </section>
+
+        <section class="app-view" id="familyView" hidden aria-labelledby="familyTitle">
+          <div class="screen-heading">
+            <button class="back-button" type="button" data-view-link="home" aria-label="Back">‹</button>
+            <div>
+              <p class="eyebrow">FAMILY SAFETY & SUPPORT</p>
+              <h1 id="familyTitle">Family Safety</h1>
+            </div>
+          </div>
+          <p class="screen-description">
+            Save a trusted contact for help with suspicious calls, OTP scams, or emergencies.
+          </p>
+
+          <div class="scan-panel">
+            <strong>Check a suspicious message or link</strong>
+            <p class="quiet-note">Paste a message or link and VANI will check it for common scam warning signs.</p>
+            <div class="composer">
+              <label class="sr-only" for="scamCheckInput">Paste a message or link</label>
+              <input id="scamCheckInput" type="text" placeholder="Paste a message or link to check..." />
+              <button class="primary-button" id="checkScamButton" type="button">Check Message</button>
+            </div>
+            <p class="orb-status" id="scamCheckResult" role="status" aria-live="polite"></p>
+          </div>
+
+          <form class="settings-form" id="familyForm">
+            <label for="trustedName">Trusted contact name</label>
+            <input id="trustedName" name="trustedName" type="text" placeholder="e.g. Alex" />
+
+            <label for="trustedPhone">Phone number</label>
+            <input id="trustedPhone" name="trustedPhone" type="tel" placeholder="+91 98765 43210" />
+
+            <label for="trustedEmail">Email (optional)</label>
+            <input id="trustedEmail" name="trustedEmail" type="email" placeholder="family@example.com" />
+
+            <label class="check-row">
+              <input id="trustedContactConsent" name="trustedContactConsent" type="checkbox" />
+              <span>I consent to saving this trusted contact on this device.</span>
+            </label>
+            <label class="check-row">
+              <input id="trustedConversationConsent" name="trustedConversationConsent" type="checkbox" />
+              <span>Allow me to share a conversation excerpt with this contact when I choose Share.</span>
+            </label>
+
+            <div class="form-actions">
+              <button class="primary-button" type="submit">Save Family Details</button>
+              <button class="secondary-button" id="sendTestAlertButton" type="button">Send Test Alert</button>
+            </div>
+          </form>
+        </section>
+
+        <section class="app-view" id="profileView" hidden aria-labelledby="profileTitle">
+          <div class="screen-heading">
+            <button class="back-button" type="button" data-view-link="home" aria-label="Back">‹</button>
+            <div>
+              <p class="eyebrow">PERSONAL SETTINGS</p>
+              <h1 id="profileTitle">Profile & Voice Settings</h1>
+            </div>
+          </div>
+          <p class="screen-description">Adjust text size, voice speed, and spoken responses to suit your preferences.</p>
+
+          <form class="settings-form" id="profileForm">
+            <label for="profileName">Your name</label>
+            <input id="profileName" name="name" type="text" placeholder="e.g. Alex" />
+
+            <label for="preferredName">What should VANI call you?</label>
+            <input id="preferredName" name="preferredName" type="text" placeholder="Your preferred name" />
+
+            <label for="fontScale">Text size: <span id="fontScaleLabel">100%</span></label>
+            <input id="fontScale" name="fontScale" type="range" min="0.9" max="1.35" step="0.05" value="1" />
+
+            <label for="speechRate">Speaking speed: <span id="speechRateLabel">Normal</span></label>
+            <input id="speechRate" name="speechRate" type="range" min="0.7" max="1.2" step="0.05" value="0.95" />
+
+            <label class="check-row">
+              <input id="autoSpeak" name="autoSpeak" type="checkbox" checked />
+              <span>Read VANI’s replies aloud in English</span>
+            </label>
+
+            <label class="check-row">
+              <input id="highContrast" name="highContrast" type="checkbox" />
+              <span>Enable high-contrast mode</span>
+            </label>
+
+            <div class="form-actions">
+              <button class="primary-button" type="submit">Save Settings</button>
+              <span class="account-name" id="accountStatusText"></span>
+            </div>
+          </form>
+
+          <button class="danger-button" id="logoutButton" type="button">Log Out</button>
+        </section>
+      </main>
+
+      <footer class="footer">
+        <span>SAHAYA · VANI Companion</span>
+        <span>Your digital safety & everyday companion</span>
+      </footer>
+    </div>
+
+    <!-- WELCOME / AUTH DIALOG -->
+    <dialog class="auth-dialog" id="authDialog" aria-labelledby="welcomeTitleAuth">
+      <div class="auth-brand" id="authBrand" aria-hidden="true" hidden>
+        <span class="auth-brand-mark">
+          <svg viewBox="0 0 64 64" fill="none">
+            <path d="M32 23C27 17 21 14 16 14 8 14 3 20 3 29c0 11 10 20 29 29 19-9 29-18 29-29 0-9-5-15-13-15-5 0-11 3-16 9Z" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" />
+            <path d="M16 34h7l4-8 6 16 5-9h10" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+        </span>
+        <span class="auth-brand-name">SAHAYA</span>
+      </div>
+
+      <section id="welcomeStep">
+        <div class="welcome-voice-controls" id="welcomeVoiceControls" hidden>
+          <button class="welcome-voice-button" id="welcomeVoiceButton" type="button" title="Play the welcome message">
+            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" /><path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" /></svg>
+            <span id="welcomeVoiceLabel">Play welcome</span>
+          </button>
+          <button class="welcome-voice-button" id="welcomeMuteButton" type="button" aria-pressed="false" title="Mute the welcome voice">
+            <svg class="icon-muted" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" /><path d="m16 9.5 5 5m0-5-5 5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" /></svg>
+            <span id="welcomeMuteLabel">Mute</span>
+          </button>
+        </div>
+        <div class="welcome-orb" aria-hidden="true">
+          <span class="welcome-orb-ring"></span>
+          <span class="welcome-orb-ring welcome-orb-ring-two"></span>
+          <span class="welcome-orb-core">
+            <svg width="40" height="40" viewBox="0 0 64 64" fill="none">
+              <path d="M14 33h8l5-13 9 25 5-14h9" stroke="currentColor" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          </span>
+        </div>
+        <p class="welcome-eyebrow">SAHAYA · Your voice companion</p>
+        <h1 id="welcomeTitleAuth">Hello! I’m <span class="welcome-name">VANI</span></h1>
+        <p class="auth-greeting" id="authGreeting">
+          Ask VANI about your phone, WhatsApp, UPI payments, or anything else. I’m here to help.
+        </p>
+        <ul class="welcome-topics" aria-label="VANI can help with">
+          <li>
+            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="7" y="2.5" width="10" height="19" rx="2.5" stroke="currentColor" stroke-width="1.8" /><path d="M11 18.5h2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" /></svg>
+            Phone help
+          </li>
+          <li>
+            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4.5 19.5 5.6 16A8 8 0 1 1 8.4 18.6Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" /></svg>
+            WhatsApp
+          </li>
+          <li>
+            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 2.8 19.5 6v5.6c0 4.4-3.1 8.2-7.5 9.6-4.4-1.4-7.5-5.2-7.5-9.6V6Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" /><path d="m8.8 12 2.2 2.2 4.2-4.4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" /></svg>
+            Safe UPI
+          </li>
+          <li>
+            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6.5 16.5V11a5.5 5.5 0 0 1 11 0v5.5l1.5 2H5Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" /><path d="M10 21h4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" /></svg>
+            Reminders
+          </li>
+        </ul>
+        <div class="form-actions">
+          <button class="primary-button" id="quickDemoButton" type="button">
+            <span class="demo-label">Try Demo
+              <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M5 12h13m-5-5 5 5-5 5" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" /></svg>
+            </span>
+            <span class="demo-note">No sign-up needed</span>
+          </button>
+          <button class="secondary-button" id="beginRegistration" type="button">Create Account</button>
+          <button class="secondary-button" id="beginLogin" type="button">Log In</button>
+        </div>
+        <p class="welcome-trust">
+          <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="5" y="10.5" width="14" height="10" rx="2.5" stroke="currentColor" stroke-width="1.8" /><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5" stroke="currentColor" stroke-width="1.8" /></svg>
+          Private by design · Conversations are not saved
+        </p>
+      </section>
+
+      <p class="auth-error" id="authError" hidden></p>
+
+      <section id="registrationQuestions" hidden>
+        <span class="step-indicator" id="registrationProgress">Step 1 / 2</span>
+        <h1 id="registrationPrompt">What is your name?</h1>
+        <form id="registrationAnswerForm">
+          <label class="sr-only" for="registrationAnswer">Your answer</label>
+          <input id="registrationAnswer" type="text" required autocomplete="off" />
+          <p class="auth-error" id="registrationError" hidden></p>
+          <div class="form-actions">
+            <button class="primary-button" type="submit">Continue</button>
+            <button class="secondary-button" id="previousQuestion" type="button" hidden>Previous</button>
+            <button class="secondary-button" id="skipAge" type="button" hidden>Skip</button>
+          </div>
+        </form>
+      </section>
+
+      <section id="registrationCredentials" hidden>
+        <span class="step-indicator">Account details</span>
+        <h1>Create your account</h1>
+        <form class="settings-form" id="credentialsForm">
+          <label for="newUsername">Username</label>
+          <input id="newUsername" type="text" required minlength="4" maxlength="32" autocomplete="username" />
+          <label for="newPassword">Passphrase</label>
+          <input id="newPassword" type="password" required minlength="8" maxlength="128" autocomplete="new-password" />
+          <div class="form-actions">
+            <button class="primary-button" type="submit">Review Account</button>
+            <button class="secondary-button" id="backToQuestions" type="button">Back</button>
+          </div>
+        </form>
+      </section>
+
+      <section id="registrationReview" hidden>
+        <span class="step-indicator">Review</span>
+        <h1>Check your details</h1>
+        <dl class="review-list">
+          <div><dt>Name</dt><dd id="reviewName"></dd></div>
+          <div><dt>Age</dt><dd id="reviewAge"></dd></div>
+          <div><dt>Language</dt><dd id="reviewLanguage"></dd></div>
+          <div><dt>Username</dt><dd id="reviewUsername"></dd></div>
+        </dl>
+        <p class="auth-error" id="reviewError" hidden></p>
+        <div class="form-actions">
+          <button class="primary-button" id="confirmRegistration" type="button">Create Account</button>
+          <button class="secondary-button" id="editRegistration" type="button">Edit</button>
+        </div>
+      </section>
+
+      <section id="loginStep" hidden>
+        <h1>Welcome back</h1>
+        <p>Enter your username and passphrase.</p>
+        <form id="loginForm" class="settings-form">
+          <label for="loginUsername">Username</label>
+          <input id="loginUsername" type="text" required autocomplete="username" />
+          <label for="loginPassword">Passphrase</label>
+          <input id="loginPassword" type="password" required autocomplete="current-password" />
+          <p class="auth-error" id="loginError" hidden></p>
+          <div class="form-actions">
+            <button class="primary-button" type="submit">Log In</button>
+            <button class="secondary-button" id="loginBack" type="button">Back</button>
+          </div>
+        </form>
+      </section>
+    </dialog>
+
+    <!-- ADD / EDIT REMINDER DIALOG -->
+    <dialog class="reminder-dialog" id="reminderDialog" aria-labelledby="reminderDialogTitle">
+      <form id="reminderForm" class="settings-form">
+        <h2 id="reminderDialogTitle">Add Reminder</h2>
+        <label for="reminderTitleInput">What should we remind you about?</label>
+        <input id="reminderTitleInput" type="text" placeholder="e.g. Take morning medicine" required />
+
+        <label for="medicineNameInput">Medicine (optional)</label>
+        <input id="medicineNameInput" type="text" maxlength="80" />
+
+        <label for="reminderTimeInput">Time</label>
+        <input id="reminderTimeInput" type="time" required />
+
+        <label for="reminderFrequencyInput">Repeat</label>
+        <select id="reminderFrequencyInput">
+          <option value="daily">Daily</option>
+          <option value="once">Once</option>
+          <option value="weekly">Weekly</option>
+        </select>
+
+        <p class="reminder-review-summary" id="reminderReviewSummary" hidden></p>
+        <p class="reminder-timezone" id="reminderTimezone">Times use your local time zone.</p>
+
+        <div class="form-actions">
+          <button class="primary-button" type="submit">Save Reminder</button>
+          <button class="secondary-button" id="closeReminderDialog" type="button">Cancel</button>
+        </div>
+      </form>
+    </dialog>
+
+    <!-- DUE REMINDER ALERT DIALOG -->
+    <dialog class="due-dialog" id="dueDialog" aria-labelledby="dueTitle">
+      <div class="due-icon" aria-hidden="true">🔔</div>
+      <h2 id="dueTitle">Reminder due</h2>
+      <p id="dueMessage"></p>
+      <div class="due-actions">
+        <button class="primary-button" id="completeDueReminder" type="button">Mark Complete</button>
+        <button class="secondary-button" id="snoozeDueReminder" type="button">Remind Me in 10 Minutes</button>
+        <button class="secondary-button" id="dueSkip" type="button">Skip</button>
+      </div>
+    </dialog>
+
+    <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+
+    <script src="./reminder-intents.js" defer></script>
+    <script src="./app.js" defer></script>
+  </body>
+</html>
