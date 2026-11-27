@@ -13,6 +13,7 @@ const DEFAULT_PREFERENCES = {
   highContrast: false,
   speechRate: 0.88,
   voiceEnabled: true,
+  simpleMode: false,
 };
 
 if (DB_PATH !== ":memory:") fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
@@ -119,7 +120,7 @@ function normalizeProfile(row) {
     name: row.preferred_name,
     age: row.age,
     language: ENGLISH_LOCALE,
-    preferences: JSON.parse(row.preferences),
+    preferences: { ...DEFAULT_PREFERENCES, ...JSON.parse(row.preferences) },
     createdAt: row.created_at,
     trustedContact: contact ? {
       name: contact.name,
@@ -233,13 +234,15 @@ function updateProfile(userId, values) {
   if (typeof name !== "string" || !name.trim() || name.trim().length > 80) throw new Error("Please enter your name (80 characters or fewer).");
   if (age !== null && (!Number.isInteger(age) || age < 18 || age > 120)) throw new Error("Age must be between 18 and 120.");
 
-  const current = JSON.parse(previous.preferences);
+  const current = { ...DEFAULT_PREFERENCES, ...JSON.parse(previous.preferences) };
   const supplied = values.preferences || {};
   const preferences = {
-    fontScale: [1, 1.15, 1.3].includes(supplied.fontScale) ? supplied.fontScale : current.fontScale,
+    // The Profile slider moves in 0.05 steps between 0.9 and 1.35.
+    fontScale: Number.isFinite(supplied.fontScale) ? Math.round(Math.min(1.35, Math.max(0.9, supplied.fontScale)) * 20) / 20 : current.fontScale,
     highContrast: typeof supplied.highContrast === "boolean" ? supplied.highContrast : current.highContrast,
     speechRate: Number.isFinite(supplied.speechRate) ? Math.min(1.05, Math.max(0.75, supplied.speechRate)) : current.speechRate,
     voiceEnabled: typeof supplied.voiceEnabled === "boolean" ? supplied.voiceEnabled : current.voiceEnabled,
+    simpleMode: typeof supplied.simpleMode === "boolean" ? supplied.simpleMode : current.simpleMode,
   };
   database.prepare("UPDATE users SET preferred_name = ?, age = ?, language = ?, preferences = ?, updated_at = ? WHERE id = ?")
     .run(name.trim(), age, ENGLISH_LOCALE, JSON.stringify(preferences), Date.now(), userId);

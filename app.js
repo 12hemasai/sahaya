@@ -887,6 +887,7 @@ function clearAppData() {
   currentSos = null;
   lastAlertedReminder = null;
   document.body.classList.remove("sos-active");
+  applySimpleMode(false);
 }
 
 function showAuth(step = "welcomeStep") {
@@ -909,6 +910,7 @@ function showApp(user, { greet = true } = {}) {
   applyEnglishLabels();
   document.body.classList.toggle("high-contrast", Boolean(profile.preferences?.highContrast));
   document.documentElement.style.setProperty("--font-scale", String(profile.preferences?.fontScale || 1));
+  applySimpleMode(Boolean(profile.preferences?.simpleMode));
   document.querySelector("#profileName").value = user.name;
   document.querySelector("#preferredName").value = user.name;
   document.querySelector("#fontScale").value = String(user.preferences?.fontScale || 1);
@@ -1595,6 +1597,31 @@ async function playOpening() {
 function applyPreferencesToPage(preferences) {
   document.body.classList.toggle("high-contrast", Boolean(preferences.highContrast));
   document.documentElement.style.setProperty("--font-scale", String(preferences.fontScale || 1));
+  applySimpleMode(Boolean(preferences.simpleMode));
+}
+
+// Simple mode: large text, big buttons, only the main controls (talk, reminders, SOS).
+function applySimpleMode(on) {
+  document.documentElement.classList.toggle("simple-mode", on);
+  const toggle = document.querySelector("#simpleModeToggle");
+  toggle?.setAttribute("aria-pressed", String(on));
+  toggle?.classList.toggle("is-active", on);
+}
+
+async function toggleSimpleMode() {
+  if (!profile) return;
+  const on = !document.documentElement.classList.contains("simple-mode");
+  applySimpleMode(on);
+  showToast(t(on ? "simpleOn" : "simpleOff"));
+  try {
+    const result = await api("/api/profile", {
+      method: "PATCH",
+      body: { name: profile.name, age: profile.age, language: LOCALE, preferences: { simpleMode: on } },
+    });
+    profile = result.profile;
+  } catch (error) {
+    showToast(error.message);
+  }
 }
 
 function bindEvents() {
@@ -1762,6 +1789,8 @@ function bindEvents() {
       try { browserRecognition.abort(); } catch { /* restarts on its own */ }
     }
   });
+
+  document.querySelector("#simpleModeToggle").addEventListener("click", () => void toggleSimpleMode());
 
   // SOS
   document.querySelector("#sosButton").addEventListener("click", () => void triggerSos("button"));

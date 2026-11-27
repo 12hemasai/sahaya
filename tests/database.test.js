@@ -67,6 +67,11 @@ test("creates secure accounts, authenticates sessions, and stores profile prefer
   assert.equal(updated.language, "en-IN");
   assert.equal(updated.preferences.fontScale, 1.3);
   assert.equal(updated.preferences.voiceEnabled, false);
+  assert.equal(updated.preferences.simpleMode, false, "defaults to off");
+  const simple = database.updateProfile(session.user.id, { name: "Amma Garu", age: 72, preferences: { simpleMode: true, fontScale: 1.05 } });
+  assert.equal(simple.preferences.simpleMode, true);
+  assert.equal(simple.preferences.fontScale, 1.05, "slider steps of 0.05 are kept");
+  assert.equal(simple.preferences.voiceEnabled, false, "other settings are unchanged");
   database.deleteAccount(session.user.id);
   assert.equal(database.getUserForSession(session.token), null);
 });

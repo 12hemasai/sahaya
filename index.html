@@ -48,6 +48,11 @@
           <button type="button" data-set-language="te" aria-pressed="false" lang="te">తెలుగు</button>
         </div>
 
+        <button class="simple-toggle" id="simpleModeToggle" type="button" aria-pressed="false">
+          <span class="simple-icon" aria-hidden="true">Aa</span>
+          <span class="simple-text">Simple mode</span>
+        </button>
+
         <nav class="top-navigation" aria-label="Main navigation">
           <button class="nav-link is-current" type="button" data-view-link="home" aria-current="page">Home</button>
           <button class="nav-link" type="button" data-view-link="reminders">Reminders</button>
@@ -281,16 +286,17 @@
         </section>
       </main>
 
-      <button class="sos-button" id="sosButton" type="button" aria-label="Emergency help: show family alert">
-        <span class="sos-pulse" aria-hidden="true"></span>
-        <span class="sos-text">SOS</span>
-      </button>
-
       <footer class="footer">
         <span>SAHAYA · VANI Companion</span>
         <span>Your digital safety & everyday companion</span>
       </footer>
     </div>
+
+    <!-- SOS: fixed to the screen, so it sits outside the animated app shell. Hidden until signed in (style.css). -->
+    <button class="sos-button" id="sosButton" type="button" aria-label="Emergency help: show family alert">
+      <span class="sos-pulse" aria-hidden="true"></span>
+      <span class="sos-text">SOS</span>
+    </button>
 
     <!-- WELCOME / AUTH DIALOG -->
     <dialog class="auth-dialog" id="authDialog" aria-labelledby="welcomeTitleAuth">

@@ -173,7 +173,7 @@ async function normalModeTests() {
     await check("Resume reminder → 200", a.call("POST", `/api/reminders/${id}/resume`), 200, (r) => r.json?.reminder?.status === "active" || `status ${r.json?.reminder?.status}`);
     await check("Resolve reminder with invalid action → 400", a.call("POST", `/api/reminders/${id}/resolve`, { action: "explode" }), 400);
     await check("Snooze for 5 minutes → next alert in 5 minutes", a.call("POST", `/api/reminders/${id}/resolve`, { action: "snoozed", minutes: 5 }), 200,
-      (r) => (r.json?.reminder?.nextAt - Date.now() <= 5 * 60_000 && r.json.reminder.nextAt - Date.now() > 4 * 60_000) || JSON.stringify(r.json));
+      (r) => (Math.abs(r.json?.reminder?.nextAt - r.json?.reminder?.updatedAt - 5 * 60_000) < 2000) || JSON.stringify(r.json));
     await check("Snooze for 500 minutes → 400", a.call("POST", `/api/reminders/${id}/resolve`, { action: "snoozed", minutes: 500 }), 400);
     await check("Resolve reminder as taken → 200", a.call("POST", `/api/reminders/${id}/resolve`, { action: "taken" }), 200);
     await check("GET /api/reminders/due → 200", a.call("GET", "/api/reminders/due"), 200);

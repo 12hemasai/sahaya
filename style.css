@@ -751,6 +751,39 @@ body[data-vani-state="error"] .orb-aura { filter: saturate(0.72); }
 .auth-language-switch button.is-active { color: #1b2238; background: linear-gradient(135deg, #f6dfa6, #e3c27f); }
 html[lang="te"] body { line-height: 1.6; }
 
+/* ---------- Simple mode toggle ---------- */
+.simple-toggle { display: inline-flex; align-items: center; gap: 6px; min-height: 38px; padding: 0 12px; border: 1px solid #d3dae8; border-radius: 999px; color: #30456a; background: #ffffff; cursor: pointer; font-size: 13px; font-weight: 700; }
+.simple-toggle .simple-icon { font-family: Georgia, serif; font-size: 16px; font-weight: 700; }
+.simple-toggle.is-active { border-color: var(--premium-dark); color: #ffffff; background: var(--premium-dark); }
+body:not(.is-authenticated) .simple-toggle { display: none; }
+
+/* ---------- Simple mode: large text, big buttons, only the main controls ---------- */
+:root.simple-mode { zoom: calc(var(--font-scale) * 1.25); }
+:root.simple-mode .eyebrow,
+:root.simple-mode .screen-description,
+:root.simple-mode .quick-topics,
+:root.simple-mode .manual-entry,
+:root.simple-mode .microphone-help,
+:root.simple-mode #familyView .scan-panel,
+:root.simple-mode .history-section,
+:root.simple-mode .notification-controls span,
+:root.simple-mode .service-status,
+:root.simple-mode .footer,
+:root.simple-mode .brand-copy small { display: none !important; }
+:root.simple-mode .welcome-copy h1 { font-size: 40px; }
+:root.simple-mode .nav-link { min-height: 46px; padding: 0 16px; font-size: 16px; }
+:root.simple-mode .microphone-button { min-height: 60px; padding: 0 30px; font-size: 20px; }
+:root.simple-mode .orb-status { font-size: 20px; }
+:root.simple-mode .home-conversation { font-size: 18px; }
+:root.simple-mode .reminder-item strong { font-size: 20px; }
+:root.simple-mode .reminder-item small,
+:root.simple-mode .reminder-item span { font-size: 16px; }
+:root.simple-mode .reminder-actions button { min-height: 52px; padding: 0 18px; font-size: 16px; }
+:root.simple-mode .reminder-actions button[data-reminder-action="pause"],
+:root.simple-mode .reminder-actions button[data-reminder-action="resume"] { display: none; }
+:root.simple-mode .due-dialog button { min-height: 60px; font-size: 19px; }
+:root.simple-mode .sos-button { width: 92px; height: 92px; font-size: 24px; }
+
 /* ---------- SOS ---------- */
 .sos-button {
   position: fixed;
