@@ -1,0 +1,331 @@
+"use strict";
+// End-to-end API test for SAHAYA: `npm run test:api`.
+// Starts its own servers on spare ports (4195-4199) with throwaway databases and voice caches,
+// exercises the /api endpoints over real HTTP, then stops the servers. Needs no keys or services.
+const { spawn } = require("node:child_process");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+
+const APP_DIR = process.argv[2] || path.join(__dirname, "..");
+const FAKE_ID = "00000000-0000-4000-8000-000000000000";
+const results = [];
+function record(name, ok, detail) { results.push({ name, ok, detail }); }
+function section(title) { results.push({ section: title }); }
+
+function baseEnv(port, extra = {}) {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "sahaya-api-"));
+  // Every test server gets its own throwaway database and voice cache, never the project's data/ folder.
+  const env = { ...process.env, PORT: String(port), HOST: "127.0.0.1", SAHAYA_DB_PATH: path.join(tmp, "test.sqlite"), TTS_CACHE_DIR: path.join(tmp, "tts-cache"), ...extra };
+  for (const key of ["SARVAM_API_KEY", "SERPAPI_API_KEY", "NODE_ENV", "LOCAL_TTS_URL", "TRUST_PROXY", "PUBLIC_ORIGIN"]) if (!(key in extra)) delete env[key];
+  return { env, tmp };
+}
+
+function startServer(port, extraEnv) {
+  const { env, tmp } = baseEnv(port, extraEnv);
+  const child = spawn(process.execPath, ["server.js"], { cwd: APP_DIR, env, stdio: ["ignore", "pipe", "pipe"] });
+  const server = { child, tmp, log: "", base: `http://127.0.0.1:${port}`, exitCode: null };
+  child.stdout.on("data", (d) => { server.log += d; });
+  child.stderr.on("data", (d) => { server.log += d; });
+  server.exited = new Promise((resolve) => child.on("exit", (code) => { server.exitCode = code; resolve(code); }));
+  server.ready = (async () => {
+    for (let i = 0; i < 50; i++) {
+      if (server.exitCode !== null) throw new Error(`server exited with code ${server.exitCode}`);
+      try { await fetch(server.base + "/api/health"); return; } catch { await new Promise((r) => setTimeout(r, 200)); }
+    }
+    throw new Error("server did not start");
+  })();
+  server.ready.catch(() => {}); // refusal tests never await `ready`; callers that do still see the rejection
+
+  server.stop = () => { child.kill(); setTimeout(() => { try { fs.rmSync(tmp, { recursive: true, force: true }); } catch {} }, 400); };
+  return server;
+}
+
+class Client {
+  constructor(base) { this.base = base; this.cookie = ""; }
+  async call(method, url, body, { origin = true, headers: extra = {} } = {}) {
+    const headers = { ...extra };
+    if (origin) headers.Origin = this.base;
+    if (this.cookie) headers.Cookie = this.cookie;
+    if (body !== undefined) headers["Content-Type"] = "application/json";
+    const res = await fetch(this.base + url, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+    const set = res.headers.get("set-cookie");
+    if (set) this.cookie = set.split(";")[0].endsWith("=") ? "" : set.split(";")[0];
+    const type = res.headers.get("content-type") || "";
+    const isText = type.includes("json") || type.includes("text");
+    const text = isText ? await res.text() : "";
+    const bytes = isText ? null : Buffer.from(await res.arrayBuffer());
+    let json; try { json = JSON.parse(text); } catch { json = null; }
+    return { status: res.status, json, text, bytes, setCookie: set, type, headers: res.headers };
+  }
+}
+
+async function check(name, promise, expectStatus, extra) {
+  try {
+    const r = await promise;
+    let ok = Array.isArray(expectStatus) ? expectStatus.includes(r.status) : r.status === expectStatus;
+    let note = "";
+    if (ok && extra) { const e = extra(r); if (e !== true) { ok = false; note = ` — ${e}`; } }
+    const msg = r.json?.error ? ` "${r.json.error}"` : "";
+    record(name, ok, `${r.status}${msg}${note}`);
+    return r;
+  } catch (error) {
+    record(name, false, `threw ${error.message}`);
+    return null;
+  }
+}
+
+// Every endpoint that reads or changes account data. Each must answer 401 without a session.
+const DATA_ENDPOINTS = [
+  ["GET", "/api/integrations"],
+  ["GET", "/api/profile"],
+  ["PATCH", "/api/profile", { name: "X" }],
+  ["DELETE", "/api/account", { password: "whatever123" }],
+  ["GET", "/api/reminders"],
+  ["POST", "/api/reminders", { title: "x" }],
+  ["GET", "/api/reminders/due"],
+  ["PUT", `/api/reminders/${FAKE_ID}`, { title: "x" }],
+  ["DELETE", `/api/reminders/${FAKE_ID}`],
+  ["POST", `/api/reminders/${FAKE_ID}/resolve`, { action: "taken" }],
+  ["POST", `/api/reminders/${FAKE_ID}/pause`],
+  ["POST", `/api/reminders/${FAKE_ID}/resume`],
+  ["GET", "/api/trusted-contact"],
+  ["PUT", "/api/trusted-contact", { name: "x", contact: "y", consent: true }],
+  ["DELETE", "/api/trusted-contact"],
+  ["POST", "/api/chat", { messages: [{ role: "user", content: "hi" }] }],
+  ["POST", "/api/voice/speech", { text: "hi" }],
+  ["POST", "/api/voice/transcribe", { audioBase64: "eA==", mimeType: "audio/webm" }],
+];
+
+async function normalModeTests() {
+  section("SAHAYA API");
+  const server = startServer(4199, {});
+  try {
+    await server.ready;
+    const base = server.base;
+    const a = new Client(base);
+    const b = new Client(base);
+    const anon = new Client(base);
+    const userA = `tester-${Date.now().toString(36)}`;
+    const passA = "Correct horse 123";
+
+    await check("GET / serves the app page with the app shell hidden", anon.call("GET", "/"), 200,
+      (r) => /id="appShell"\s+hidden/.test(r.text) || "app shell is not hidden by default");
+    await check("Page CSP allows same-origin and blob: audio", fetch(base + "/").then((r) => ({ status: r.status, csp: r.headers.get("content-security-policy") })), 200,
+      (r) => /media-src 'self' blob:/.test(r.csp) || r.csp);
+    await check("GET /api/health responds", anon.call("GET", "/api/health"), [200, 503]);
+
+    // Pre-recorded voice clips (public/audio/)
+    await check("GET /audio/manifest.json → 200 JSON", anon.call("GET", "/audio/manifest.json"), 200,
+      (r) => (r.type.includes("json") && typeof r.json?.phrases === "object") || r.text);
+    await check("GET /audio/<missing>.mp3 → 404", anon.call("GET", "/audio/not-recorded-yet.mp3"), 404);
+    await check("GET /audio/..%2Fserver.js (path traversal) → 404", anon.call("GET", "/audio/..%2Fserver.js"), 404);
+    await check("GET /audio/x.wav (not an allowed type) → 404", anon.call("GET", "/audio/x.wav"), 404);
+    await check("GET /tts-phrases.json is not served → 404", anon.call("GET", "/tts-phrases.json"), 404);
+    await check("No HSTS header over plain HTTP", fetch(base + "/").then((r) => ({ status: r.status, hsts: r.headers.get("strict-transport-security") })), 200,
+      (r) => r.hsts === null || r.hsts);
+
+    // Signed-out access
+    await check("GET /api/session without login → 401", anon.call("GET", "/api/session"), 401);
+    for (const [method, url, body] of DATA_ENDPOINTS) {
+      await check(`${method} ${url.replace(FAKE_ID, ":id")} without login → 401`, anon.call(method, url, body), 401);
+    }
+    await check("POST without Origin header → 403", anon.call("POST", "/api/register", { username: "nobody1", password: "long enough pass", name: "X" }, { origin: false }), 403);
+
+    // Public welcome voice
+    await check("GET /api/welcome-voice is public; no server voice → browser fallback", anon.call("GET", "/api/welcome-voice"), 200,
+      (r) => (r.json?.text === "Welcome to Vani" && r.json?.provider === "browser" && r.json?.browserFallback === true) || JSON.stringify(r.json));
+    await check("GET /api/welcome-voice/audio with no server voice → 503, fallback browser", anon.call("GET", "/api/welcome-voice/audio"), 503,
+      (r) => r.json?.fallback === "browser" || JSON.stringify(r.json));
+
+    // Credential rules
+    await check("Register username 'abc' (3 chars) → 400", anon.call("POST", "/api/register", { username: "abc", password: passA, name: "A" }), 400, (r) => /username/i.test(r.json?.error) || "wrong error");
+    await check("Register passphrase of 7 chars → 400", anon.call("POST", "/api/register", { username: "abcd", password: "1234567", name: "A" }), 400, (r) => /passphrase/i.test(r.json?.error) || "wrong error");
+    await check("Register 4-char username + 8-char passphrase → 201", anon.call("POST", "/api/register", { username: `u${Date.now().toString(36).slice(-3)}`, password: "12345678", name: "Edge" }), 201);
+
+    // Main account
+    await check("Register valid account → 201; cookie HttpOnly, not Secure over plain HTTP", a.call("POST", "/api/register", { username: userA, password: passA, name: "Amma", age: 70 }), 201,
+      (r) => (r.setCookie?.includes("HttpOnly") && r.setCookie.includes("SameSite=Strict") && !/;\s*Secure/.test(r.setCookie)) || r.setCookie);
+    await check("Register same username again → 409", anon.call("POST", "/api/register", { username: userA.toUpperCase(), password: passA, name: "Dup" }), 409, (r) => /already in use/i.test(r.json?.error) || "raw DB error leaked");
+    await check("GET /api/session → 200", a.call("GET", "/api/session"), 200, (r) => (r.json?.user?.username === userA && !("demoMode" in r.json)) || JSON.stringify(r.json));
+
+    await check("GET /api/integrations has speechToText.mode, no secrets, no prescription", a.call("GET", "/api/integrations"), 200, (r) =>
+      (r.json?.speechToText?.mode === "short audio upload, not realtime streaming" && !("prescriptionScanning" in r.json)) || JSON.stringify(r.json));
+
+    await check("GET /api/profile → 200", a.call("GET", "/api/profile"), 200);
+    await check("PATCH /api/profile → 200", a.call("PATCH", "/api/profile", { name: "Amma Garu", age: 72, preferences: { fontScale: 1.2, highContrast: true, speechRate: 0.9, voiceEnabled: true } }), 200,
+      (r) => (r.json?.profile?.name === "Amma Garu" && r.json.profile.language === "en-IN") || JSON.stringify(r.json?.profile));
+
+    // Reminders
+    const rem = { title: "Take BP tablet", medicine: "BP tablet", frequency: "daily", scheduledAt: Date.now() + 3_600_000, timezone: "Asia/Kolkata" };
+    await check("Create reminder in the past → 400", a.call("POST", "/api/reminders", { ...rem, scheduledAt: Date.now() - 1000 }), 400);
+    await check("Create reminder with blank title → 400", a.call("POST", "/api/reminders", { ...rem, title: " " }), 400);
+    const created = await check("Create reminder → 201", a.call("POST", "/api/reminders", rem), 201);
+    const id = created?.json?.reminder?.id;
+    await check("List reminders → 1 item", a.call("GET", "/api/reminders"), 200, (r) => r.json?.reminders?.length === 1 || `got ${r.json?.reminders?.length}`);
+    await check("Edit reminder (PUT) → 200", a.call("PUT", `/api/reminders/${id}`, { ...rem, title: "Take BP tablet after breakfast" }), 200,
+      (r) => r.json?.reminder?.title === "Take BP tablet after breakfast" || "title not updated");
+    await check("Pause reminder → 200", a.call("POST", `/api/reminders/${id}/pause`), 200, (r) => r.json?.reminder?.status === "paused" || `status ${r.json?.reminder?.status}`);
+    await check("Resume reminder → 200", a.call("POST", `/api/reminders/${id}/resume`), 200, (r) => r.json?.reminder?.status === "active" || `status ${r.json?.reminder?.status}`);
+    await check("Resolve reminder with invalid action → 400", a.call("POST", `/api/reminders/${id}/resolve`, { action: "explode" }), 400);
+    await check("Resolve reminder as taken → 200", a.call("POST", `/api/reminders/${id}/resolve`, { action: "taken" }), 200);
+    await check("GET /api/reminders/due → 200", a.call("GET", "/api/reminders/due"), 200);
+
+    // Privacy between accounts
+    await check("Register second account → 201", b.call("POST", "/api/register", { username: `${userA}-b`, password: passA, name: "Other" }), 201);
+    await check("Second account sees 0 reminders", b.call("GET", "/api/reminders"), 200, (r) => r.json?.reminders?.length === 0 || `sees ${r.json?.reminders?.length}`);
+    await check("Second account can't edit first's reminder", b.call("PUT", `/api/reminders/${id}`, { ...rem, title: "hijack" }), [400, 403, 404]);
+    await check("Second account can't delete first's reminder", b.call("DELETE", `/api/reminders/${id}`), [400, 403, 404]);
+    await check("First account's reminder still intact", a.call("GET", "/api/reminders"), 200,
+      (r) => r.json?.reminders?.[0]?.title === "Take BP tablet after breakfast" || "reminder was changed");
+
+    // Trusted contact
+    await check("Save trusted contact without consent → 400", a.call("PUT", "/api/trusted-contact", { name: "Daughter", contact: "98765 43210", consent: false, shareConversation: false }), 400);
+    await check("Save trusted contact with consent → 200", a.call("PUT", "/api/trusted-contact", { name: "Daughter", contact: "98765 43210", consent: true, shareConversation: true }), 200);
+    await check("Get trusted contact → 200", a.call("GET", "/api/trusted-contact"), 200, (r) => r.json?.contact?.name === "Daughter" || "missing");
+    await check("Second account can't see the contact", b.call("GET", "/api/trusted-contact"), 200, (r) => r.json?.contact == null || "leaked");
+    await check("Delete trusted contact → 200", a.call("DELETE", "/api/trusted-contact"), 200, (r) => r.json?.contact === null || "not cleared");
+
+    // Providers that are not configured / not running
+    await check("Chat with no messages → 400", a.call("POST", "/api/chat", { messages: [] }), 400);
+    await check("Chat with Ollama not running → clear error", a.call("POST", "/api/chat", { messages: [{ role: "user", content: "Hello VANI" }] }), [502, 503, 504]);
+    await check("Speech with no server voice → 503, fallback browser", a.call("POST", "/api/voice/speech", { text: "Hello" }), 503,
+      (r) => r.json?.fallback === "browser" || JSON.stringify(r.json));
+    await check("Integrations report no server voice, browser fallback on", a.call("GET", "/api/integrations"), 200,
+      (r) => (r.json?.textToSpeech?.configured === false && r.json.textToSpeech.browserFallback === true) || JSON.stringify(r.json?.textToSpeech));
+    await check("Transcribe without SARVAM_API_KEY → error", a.call("POST", "/api/voice/transcribe", { audioBase64: Buffer.from("x").toString("base64"), mimeType: "audio/webm" }), [400, 503]);
+    await check("Unknown API endpoint → 404", a.call("GET", "/api/does-not-exist"), 404);
+
+    // Logout / login / delete
+    await check("Delete reminder → 200", a.call("DELETE", `/api/reminders/${id}`), 200);
+    await check("Logout → 200", a.call("POST", "/api/logout"), 200);
+    await check("Session after logout → 401", a.call("GET", "/api/session"), 401);
+    await check("Data after logout → 401", a.call("GET", "/api/reminders"), 401);
+    await check("Login with wrong passphrase → 401", a.call("POST", "/api/login", { username: userA, password: "wrong passphrase" }), 401);
+    await check("Login (username in caps) → 200", a.call("POST", "/api/login", { username: userA.toUpperCase(), password: passA }), 200);
+    await check("Delete account with wrong passphrase → 401", a.call("DELETE", "/api/account", { password: "wrong passphrase" }), 401);
+    await check("Delete account → 200", a.call("DELETE", "/api/account", { password: passA }), 200);
+    await check("Login to deleted account → 401", anon.call("POST", "/api/login", { username: userA, password: passA }), 401);
+    await check("Try Demo button (POST /api/demo-login) still works → 200", new Client(base).call("POST", "/api/demo-login", {}), 200,
+      (r) => r.json?.user?.username === "sahaya_demo" || JSON.stringify(r.json));
+  } catch (error) {
+    record("normal-mode run", false, `${error.message}\n${server.log}`);
+  } finally {
+    server.stop();
+  }
+}
+
+// A stand-in for tts-service: answers POST /synthesize with a small MP3-looking clip and counts calls.
+function startFakeVoiceService(port) {
+  const http = require("node:http");
+  const service = { calls: [] };
+  service.server = http.createServer((req, res) => {
+    let body = "";
+    req.on("data", (d) => { body += d; });
+    req.on("end", () => {
+      if (req.method === "POST" && req.url === "/synthesize") {
+        service.calls.push(JSON.parse(body));
+        const clip = Buffer.concat([Buffer.from("ID3"), Buffer.alloc(200, 7)]);
+        res.writeHead(200, { "Content-Type": "audio/mpeg", "Content-Length": clip.length });
+        res.end(clip);
+      } else {
+        res.writeHead(404); res.end();
+      }
+    });
+  });
+  return new Promise((resolve) => service.server.listen(port, "127.0.0.1", () => resolve(service)));
+}
+
+async function serverVoiceTests() {
+  section("Server voice (fake local voice service)");
+  const voice = await startFakeVoiceService(8901);
+  const server = startServer(4197, { LOCAL_TTS_URL: "http://127.0.0.1:8901" });
+  try {
+    await server.ready;
+    const anon = new Client(server.base);
+    const user = new Client(server.base);
+    await check("Server log names the voice order", Promise.resolve({ status: 200 }), 200,
+      () => /Voice: Indic Parler-TTS \(self-hosted\) -> browser speech \(fallback\)/.test(server.log) || server.log);
+    await check("GET /api/welcome-voice → provider server", anon.call("GET", "/api/welcome-voice"), 200, (r) => r.json?.provider === "server" || JSON.stringify(r.json));
+    await check("GET /api/welcome-voice/audio (signed out) → 200 audio/mpeg from local", anon.call("GET", "/api/welcome-voice/audio"), 200,
+      (r) => (r.type === "audio/mpeg" && r.headers.get("x-tts-provider") === "local" && r.bytes?.length === 203) || `${r.type} ${r.headers.get("x-tts-provider")}`);
+    await user.call("POST", "/api/demo-login", {});
+    await check("Integrations list the local voice", user.call("GET", "/api/integrations"), 200,
+      (r) => (r.json?.textToSpeech?.configured === true && r.json.textToSpeech.providers?.[0]?.id === "local") || JSON.stringify(r.json?.textToSpeech));
+    const before = voice.calls.length;
+    await check("POST /api/voice/speech → 200 audio/mpeg, cache miss", user.call("POST", "/api/voice/speech", { text: "Your BP tablet is due now." }), 200,
+      (r) => (r.type === "audio/mpeg" && r.headers.get("x-tts-cache") === "miss") || `${r.type} ${r.headers.get("x-tts-cache")}`);
+    await check("Same text again → cache hit, not regenerated", user.call("POST", "/api/voice/speech", { text: "Your  BP tablet is due now. " }), 200,
+      () => voice.calls.length === before + 1 || `voice service called ${voice.calls.length - before} times`);
+    await check("Local voice service receives the voice description and mp3 format", Promise.resolve({ status: 200 }), 200,
+      () => (voice.calls.at(-1)?.format === "mp3" && typeof voice.calls.at(-1)?.voice === "string") || JSON.stringify(voice.calls.at(-1)));
+    await check("Speech text over 2,500 characters → 400", user.call("POST", "/api/voice/speech", { text: "x".repeat(2501) }), 400);
+    await check("Generated audio is cached on disk", Promise.resolve({ status: 200 }), 200, () => {
+      const dir = path.join(server.tmp, "tts-cache");
+      const files = fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => f.endsWith(".mp3")) : [];
+      return files.length >= 2 || `files: ${files.join(", ")}`;
+    });
+  } catch (error) {
+    record("server-voice run", false, `${error.message}\n${server.log}`);
+  } finally {
+    server.stop();
+    voice.server.close();
+  }
+
+  section("Voice service down");
+  const down = startServer(4196, { LOCAL_TTS_URL: "http://127.0.0.1:4189" });
+  try {
+    await down.ready;
+    const user = new Client(down.base);
+    await user.call("POST", "/api/demo-login", {});
+    await check("Speech when the voice service is unreachable → 503, fallback browser", user.call("POST", "/api/voice/speech", { text: "Hello" }), 503,
+      (r) => r.json?.fallback === "browser" || JSON.stringify(r.json));
+    await check("Welcome audio when the voice service is unreachable → 503", new Client(down.base).call("GET", "/api/welcome-voice/audio"), 503);
+  } catch (error) {
+    record("voice-down run", false, `${error.message}\n${down.log}`);
+  } finally {
+    down.stop();
+  }
+}
+
+async function productionTests() {
+  section("Behind an HTTPS reverse proxy (TRUST_PROXY + PUBLIC_ORIGIN)");
+  const PUBLIC = "https://sahaya.example.com";
+  const server = startServer(4195, { PUBLIC_ORIGIN: PUBLIC, TRUST_PROXY: "true" });
+  try {
+    await server.ready;
+    const proxied = (ip) => ({ origin: false, headers: { Origin: PUBLIC, "X-Forwarded-For": ip, "X-Forwarded-Proto": "https", "X-Forwarded-Host": "sahaya.example.com" } });
+    await check("HSTS header when the proxy reports HTTPS", fetch(server.base + "/", { headers: { "X-Forwarded-Proto": "https" } }).then((r) => ({ status: r.status, hsts: r.headers.get("strict-transport-security") })), 200,
+      (r) => /max-age=\d+/.test(r.hsts || "") || r.hsts);
+    await check("No HSTS when the proxy reports plain HTTP", fetch(server.base + "/", { headers: { "X-Forwarded-Proto": "http" } }).then((r) => ({ status: r.status, hsts: r.headers.get("strict-transport-security") })), 200,
+      (r) => r.hsts === null || r.hsts);
+    await check("Register from PUBLIC_ORIGIN → 201 with Secure cookie", new Client(server.base).call("POST", "/api/register", { username: `prod-${Date.now().toString(36)}`, password: "Correct horse 123", name: "Prod" }, proxied("203.0.113.5")), 201,
+      (r) => (/;\s*Secure/.test(r.setCookie || "") && /HttpOnly/.test(r.setCookie)) || r.setCookie);
+    await check("Write from another origin → 403", new Client(server.base).call("POST", "/api/login", { username: "x", password: "y" }, { origin: false, headers: { Origin: "https://evil.example" } }), 403);
+    await check("Write from the internal address (not PUBLIC_ORIGIN) → 403", new Client(server.base).call("POST", "/api/login", { username: "x", password: "y" }), 403);
+    let last;
+    for (let i = 0; i < 21; i++) last = await new Client(server.base).call("POST", "/api/login", { username: "nobody", password: "wrong passphrase" }, proxied("203.0.113.10"));
+    record("21st failed login from one client (X-Forwarded-For) → 429", last.status === 429, String(last.status));
+    await check("A different client behind the same proxy is not blocked → 401", new Client(server.base).call("POST", "/api/login", { username: "nobody", password: "wrong passphrase" }, proxied("203.0.113.11")), 401);
+  } catch (error) {
+    record("production run", false, `${error.message}\n${server.log}`);
+  } finally {
+    server.stop();
+  }
+}
+
+(async () => {
+  await normalModeTests();
+  await serverVoiceTests();
+  await productionTests();
+
+  const rows = results.filter((r) => !r.section);
+  const width = Math.max(...rows.map((r) => r.name.length));
+  for (const r of results) {
+    if (r.section) console.log(`\n== ${r.section} ==`);
+    else console.log(`${r.ok ? "PASS" : "FAIL"}  ${r.name.padEnd(width)}  ${r.detail}`);
+  }
+  const failed = rows.filter((r) => !r.ok).length;
+  console.log(`\n${rows.length - failed} passed, ${failed} failed`);
+  process.exitCode = failed ? 1 : 0;
+})();

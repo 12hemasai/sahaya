@@ -1,78 +1,27 @@
-# SAHAYA: web app (server.js) + self-hosted voice (tts-service, Indic Parler-TTS).
+# SAHAYA in one command:
+#   docker compose up
+# then open http://localhost:4173. No .env file and no API keys are needed.
 #
-#   docker compose up -d --build                     # app on http://127.0.0.1:4173 (put your own HTTPS proxy in front)
-#   docker compose --profile https up -d --build     # also start Caddy with automatic HTTPS for $DOMAIN
-#   docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d --build   # voice on an NVIDIA GPU
-#
-# Settings come from .env (see .env.example). See DEPLOY.md.
+# Settings are optional: copy .env.example to .env to change them.
 
 services:
-  # The voice service owns the shared network namespace. It listens on 127.0.0.1:8001, so only
-  # processes inside this namespace (the app below) can reach it; it is never published.
-  tts:
-    build: ./tts-service
-    restart: unless-stopped
-    environment:
-      TTS_DEVICE: ${TTS_DEVICE:-}
-      TTS_VOICE_DESCRIPTION: ${TTS_VOICE_DESCRIPTION:-}
-      HF_TOKEN: ${HF_TOKEN:-}
-    volumes:
-      - tts-models:/models
-    # Lets the app reach Ollama running on the host (OLLAMA_URL default) on Linux too.
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
-    # The app shares this namespace, so the app's port is published here. Bound to 127.0.0.1 on
-    # the host: reach it through Caddy (profile "https") or your own reverse proxy.
-    ports:
-      - "127.0.0.1:${PORT:-4173}:4173"
-    healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/health', timeout=5)"]
-      interval: 30s
-      timeout: 10s
-      retries: 5
-      start_period: 15m # the first start downloads the model (several GB)
-
   app:
     build: .
+    image: sahaya-app
     restart: unless-stopped
-    network_mode: "service:tts"
-    depends_on:
-      - tts
+    ports:
+      - "4173:4173"
     env_file:
       - path: .env
         required: false
     environment:
-      NODE_ENV: production
       HOST: 0.0.0.0
-      PORT: 4173
-      TRUST_PROXY: "true"
-      LOCAL_TTS_URL: http://127.0.0.1:8001
+      PORT: "4173"
       SAHAYA_DB_PATH: /app/data/sahaya.sqlite
       TTS_CACHE_DIR: /app/data/tts-cache
-      OLLAMA_URL: ${OLLAMA_URL:-http://host.docker.internal:11434}
     volumes:
-      - app-data:/app/data
-
-  # Optional HTTPS front door with automatic Let's Encrypt certificates.
-  # Needs DOMAIN and PUBLIC_ORIGIN=https://<DOMAIN> in .env, and ports 80/443 open to the internet.
-  caddy:
-    image: caddy:2
-    profiles: ["https"]
-    restart: unless-stopped
-    depends_on:
-      - app
-    ports:
-      - "80:80"
-      - "443:443"
-    environment:
-      DOMAIN: ${DOMAIN:-localhost}
-    volumes:
-      - ./Caddyfile:/etc/caddy/Caddyfile:ro
-      - caddy-data:/data
-      - caddy-config:/config
+      - sahaya-data:/app/data
 
 volumes:
-  app-data:
-  tts-models:
-  caddy-data:
-  caddy-config:
+  # The SQLite database and the voice cache survive restarts and rebuilds.
+  sahaya-data:

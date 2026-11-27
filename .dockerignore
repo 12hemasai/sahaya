@@ -1,10 +1,21 @@
+# Secrets and local state never go into the image
 .env
-.git
+.env.*
+!.env.example
 data
+*.sqlite*
+*.zip
+
+# Not needed at runtime
+.git
+.gitattributes
+.gitignore
+.claude
 node_modules
 tests
 tts-service
-*.zip
-*.sqlite*
-Caddyfile
+__pycache__
 docker-compose*.yml
+Dockerfile
+.dockerignore
+DEPLOY.md

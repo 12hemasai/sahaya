@@ -10,7 +10,6 @@ const { createTts } = require("./tts");
 const ROOT = __dirname;
 const HOST = process.env.HOST || "127.0.0.1";
 const PORT = Number.parseInt(process.env.PORT || "4173", 10);
-const IS_PRODUCTION = process.env.NODE_ENV === "production";
 // Set TRUST_PROXY=true only when SAHAYA runs behind a reverse proxy (Caddy, nginx, a load balancer).
 // The proxy's X-Forwarded-For / X-Forwarded-Host headers are then used for rate limits and origin checks.
 const TRUST_PROXY = /^(1|true|yes|on)$/i.test(String(process.env.TRUST_PROXY || "").trim());
@@ -94,13 +93,25 @@ function getCookie(request, name) {
   return "";
 }
 
-// In production the session cookie is Secure (sent only over HTTPS).
-function setSessionCookie(response, token) {
-  response.setHeader("Set-Cookie", `${SESSION_COOKIE}=${encodeURIComponent(token)}; Path=/; Max-Age=${SESSION_SECONDS}; HttpOnly; SameSite=Strict${IS_PRODUCTION ? "; Secure" : ""}`);
+// True only when this request actually reached the user over HTTPS: a direct TLS connection, or a
+// trusted reverse proxy (TRUST_PROXY=true) reporting X-Forwarded-Proto: https.
+function isHttpsRequest(request) {
+  if (request.socket?.encrypted) return true;
+  return TRUST_PROXY && firstHeaderValue(request.headers["x-forwarded-proto"]).toLowerCase() === "https";
 }
 
-function clearSessionCookie(response) {
-  response.setHeader("Set-Cookie", `${SESSION_COOKIE}=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict${IS_PRODUCTION ? "; Secure" : ""}`);
+// The session cookie is marked Secure only on HTTPS requests, so sign-in also works on
+// http://localhost:4173 and http://<this computer's IP>:4173.
+function cookieAttributes(request) {
+  return `; Path=/; HttpOnly; SameSite=Strict${isHttpsRequest(request) ? "; Secure" : ""}`;
+}
+
+function setSessionCookie(request, response, token) {
+  response.setHeader("Set-Cookie", `${SESSION_COOKIE}=${encodeURIComponent(token)}; Max-Age=${SESSION_SECONDS}${cookieAttributes(request)}`);
+}
+
+function clearSessionCookie(request, response) {
+  response.setHeader("Set-Cookie", `${SESSION_COOKIE}=; Max-Age=0${cookieAttributes(request)}`);
 }
 
 function firstHeaderValue(value) {
@@ -192,7 +203,7 @@ async function handleAccountApi(request, response, pathname) {
   if (pathname === "/api/demo-login" && request.method === "POST") {
     try {
       const session = database.loginOrCreateDemoUser();
-      setSessionCookie(response, session.token);
+      setSessionCookie(request, response, session.token);
       sendJson(response, 200, { user: session.user });
     } catch (error) {
       sendJson(response, 500, { error: error.message });
@@ -213,7 +224,7 @@ async function handleAccountApi(request, response, pathname) {
       const payload = await readApiPayload(request);
       if (pathname === "/api/register") payload.language = "en-IN";
       const session = pathname === "/api/register" ? database.register(payload) : database.login(payload);
-      setSessionCookie(response, session.token);
+      setSessionCookie(request, response, session.token);
       sendJson(response, pathname === "/api/register" ? 201 : 200, { user: session.user });
     } catch (error) {
       sendJson(response, clientErrorStatus(error), { error: error.message });
@@ -248,7 +259,7 @@ async function handleAccountApi(request, response, pathname) {
 
   if (pathname === "/api/logout" && request.method === "POST") {
     database.deleteSession(getCookie(request, SESSION_COOKIE));
-    clearSessionCookie(response);
+    clearSessionCookie(request, response);
     sendJson(response, 200, { ok: true });
     return true;
   }
@@ -300,7 +311,7 @@ async function handleAccountApi(request, response, pathname) {
           return true;
         }
         database.deleteAccount(user.id);
-        clearSessionCookie(response);
+        clearSessionCookie(request, response);
         sendJson(response, 200, { ok: true });
         return true;
       }
@@ -556,7 +567,7 @@ function serveStatic(request, response, pathname) {
       "X-Content-Type-Options": "nosniff",
       "Referrer-Policy": "strict-origin-when-cross-origin",
       "Permissions-Policy": "microphone=(self), camera=(), geolocation=()",
-      ...(IS_PRODUCTION ? { "Strict-Transport-Security": "max-age=31536000" } : {}),
+      ...(isHttpsRequest(request) ? { "Strict-Transport-Security": "max-age=31536000" } : {}),
       ...cacheHeaders,
       "Content-Security-Policy": "default-src 'self'; connect-src 'self'; img-src 'self' data:; media-src 'self' blob:; style-src 'self'; script-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'",
     });
@@ -598,9 +609,9 @@ server.listen(PORT, HOST, () => {
   console.log(`Local AI model: ${MODEL} (${OLLAMA_URL})`);
   const voice = tts.status();
   console.log(`Voice: ${voice.configured ? voice.providers.map((provider) => provider.label).join(" -> ") : "no server voice"}${voice.browserFallback ? " -> browser speech (fallback)" : ""}`);
-  if (IS_PRODUCTION && !PUBLIC_ORIGIN) console.warn("Warning: set PUBLIC_ORIGIN (for example https://sahaya.example.com) when running publicly.");
-  if (!IS_PRODUCTION && !["127.0.0.1", "::1", "localhost"].includes(HOST)) {
-    console.warn("Warning: SAHAYA is reachable from other devices but NODE_ENV is not production, so session cookies are not marked Secure.");
+  if (!["127.0.0.1", "::1", "localhost"].includes(HOST)) {
+    console.log(`Open http://localhost:${PORT} on this computer, or http://<this computer's IP>:${PORT} on the same network.`);
+    console.log("This is plain HTTP: use HTTPS (see DEPLOY.md) before exposing it to the internet. Phones need HTTPS for the microphone.");
   }
 });
 
