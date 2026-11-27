@@ -74,6 +74,15 @@ database.exec(`
     share_conversation INTEGER NOT NULL CHECK (share_conversation IN (0, 1)),
     updated_at INTEGER NOT NULL
   );
+  CREATE TABLE IF NOT EXISTS sos_alerts (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    source TEXT NOT NULL CHECK (source IN ('button', 'voice')),
+    status TEXT NOT NULL CHECK (status IN ('open', 'closed')),
+    created_at INTEGER NOT NULL,
+    closed_at INTEGER
+  );
+  CREATE INDEX IF NOT EXISTS sos_alerts_user_idx ON sos_alerts(user_id, created_at DESC);
 `);
 
 function transaction(callback) {
@@ -389,8 +398,12 @@ function getDueReminders(userId, now = Date.now()) {
   });
 }
 
-function resolveReminder(userId, reminderId, action) {
+function resolveReminder(userId, reminderId, action, { minutes = 10 } = {}) {
   if (!["taken", "skipped", "snoozed"].includes(action)) throw new Error("Choose a valid action.");
+  const snoozeMinutes = Number(minutes);
+  if (action === "snoozed" && (!Number.isInteger(snoozeMinutes) || snoozeMinutes < 1 || snoozeMinutes > 120)) {
+    throw new Error("Snooze must be between 1 and 120 minutes.");
+  }
   return transaction(() => {
     const reminder = getReminder(userId, reminderId);
     if (!reminder || reminder.status !== "active" || reminder.nextAt === null) throw new Error("This reminder is not active.");
@@ -401,7 +414,7 @@ function resolveReminder(userId, reminderId, action) {
     `).run(crypto.randomUUID(), userId, reminder.id, reminder.title, reminder.medicine, action, reminder.nextAt, now);
     if (action === "snoozed") {
       database.prepare("UPDATE reminders SET next_at = ?, alerted_for = NULL, updated_at = ? WHERE user_id = ? AND id = ?")
-        .run(now + 10 * 60 * 1000, now, userId, reminderId);
+        .run(now + snoozeMinutes * 60 * 1000, now, userId, reminderId);
     } else if (reminder.frequency === "once") {
       database.prepare("UPDATE reminders SET status = ?, next_at = NULL, updated_at = ? WHERE user_id = ? AND id = ?")
         .run(action, now, userId, reminderId);
@@ -446,6 +459,30 @@ function removeTrustedContact(userId) {
   database.prepare("DELETE FROM trusted_contacts WHERE user_id = ?").run(userId);
 }
 
+// ----- SOS: an in-app family alert. Nothing is sent outside SAHAYA; the alert screen offers Call / Message. -----
+function normalizeSos(row) {
+  return { id: row.id, source: row.source, status: row.status, createdAt: row.created_at, closedAt: row.closed_at };
+}
+
+function createSosAlert(userId, source) {
+  if (!["button", "voice"].includes(source)) throw new Error("Choose a valid SOS source.");
+  const id = crypto.randomUUID();
+  const now = Date.now();
+  database.prepare("INSERT INTO sos_alerts (id, user_id, source, status, created_at) VALUES (?, ?, ?, 'open', ?)").run(id, userId, source, now);
+  return { alert: getSosAlerts(userId)[0], contact: getTrustedContact(userId) };
+}
+
+function closeSosAlert(userId, alertId) {
+  const result = database.prepare("UPDATE sos_alerts SET status = 'closed', closed_at = ? WHERE user_id = ? AND id = ? AND status = 'open'")
+    .run(Date.now(), userId, alertId);
+  if (!Number(result.changes)) throw new Error("This alert is not open.");
+  return normalizeSos(database.prepare("SELECT * FROM sos_alerts WHERE user_id = ? AND id = ?").get(userId, alertId));
+}
+
+function getSosAlerts(userId, limit = 10) {
+  return database.prepare("SELECT * FROM sos_alerts WHERE user_id = ? ORDER BY created_at DESC LIMIT ?").all(userId, limit).map(normalizeSos);
+}
+
 function deleteAccount(userId) {
   const result = database.prepare("DELETE FROM users WHERE id = ?").run(userId);
   return Number(result.changes) > 0;
@@ -453,6 +490,9 @@ function deleteAccount(userId) {
 
 module.exports = {
   DB_PATH,
+  closeSosAlert,
+  createSosAlert,
+  getSosAlerts,
   createReminder,
   deleteAccount,
   deleteReminder,

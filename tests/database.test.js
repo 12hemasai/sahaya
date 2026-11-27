@@ -121,6 +121,10 @@ test("records one-time snooze, pause, edit, and deletion state", () => {
   created = database.getReminders(session.user.id).reminders[0];
   assert.equal(created.status, "active");
   assert.ok(created.nextAt - Date.now() >= 9 * 60_000);
+  database.resolveReminder(session.user.id, created.id, "snoozed", { minutes: 5 });
+  created = database.getReminders(session.user.id).reminders[0];
+  assert.ok(created.nextAt - Date.now() <= 5 * 60_000 && created.nextAt - Date.now() > 4 * 60_000, "snooze for 5 minutes");
+  assert.throws(() => database.resolveReminder(session.user.id, created.id, "snoozed", { minutes: 0 }), /between 1 and 120/);
   database.setReminderPaused(session.user.id, created.id, true);
   assert.equal(database.getReminders(session.user.id).reminders[0].status, "paused");
   created = database.updateReminder(session.user.id, created.id, reminder({
@@ -132,6 +136,22 @@ test("records one-time snooze, pause, edit, and deletion state", () => {
   database.deleteReminder(session.user.id, created.id);
   assert.equal(database.getReminders(session.user.id).reminders.length, 0);
   database.deleteAccount(session.user.id);
+});
+
+test("records SOS alerts privately per account", () => {
+  const owner = register("Sos");
+  const other = register("Bystander");
+  database.saveTrustedContact(owner.user.id, { name: "Daughter", contact: "+91 90000 00000", consent: true, shareConversation: false });
+  const created = database.createSosAlert(owner.user.id, "voice");
+  assert.equal(created.alert.source, "voice");
+  assert.equal(created.alert.status, "open");
+  assert.equal(created.contact.name, "Daughter");
+  assert.equal(database.getSosAlerts(other.user.id).length, 0);
+  assert.throws(() => database.closeSosAlert(other.user.id, created.alert.id), /not open/i);
+  assert.equal(database.closeSosAlert(owner.user.id, created.alert.id).status, "closed");
+  assert.throws(() => database.createSosAlert(owner.user.id, "robot"), /valid SOS source/i);
+  database.deleteAccount(owner.user.id);
+  database.deleteAccount(other.user.id);
 });
 
 test("calculates recurring times in the reminder's selected time zone", () => {

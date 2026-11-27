@@ -50,6 +50,7 @@ const PUBLIC_FILES = new Set([
   "style.css",
   "app.js",
   "reminder-intents.js",
+  "i18n.js",
   "sw.js",
   "manifest.webmanifest",
   "icon.svg",
@@ -358,7 +359,7 @@ async function handleAccountApi(request, response, pathname) {
         const [, reminderId, action] = reminderMatch;
         if (action === "resolve" && request.method === "POST") {
           const payload = await readApiPayload(request);
-          sendJson(response, 200, database.resolveReminder(user.id, reminderId, payload.action));
+          sendJson(response, 200, database.resolveReminder(user.id, reminderId, payload.action, { minutes: payload.minutes ?? 10 }));
           return true;
         }
         if (action === "pause" && request.method === "POST") {
@@ -392,6 +393,21 @@ async function handleAccountApi(request, response, pathname) {
       if (pathname === "/api/trusted-contact" && request.method === "DELETE") {
         database.deleteTrustedContact(user.id);
         sendJson(response, 200, { contact: null });
+        return true;
+      }
+      // SOS: records an in-app family alert and returns the trusted contact to show on it.
+      if (pathname === "/api/sos" && request.method === "POST") {
+        const payload = await readApiPayload(request);
+        sendJson(response, 201, database.createSosAlert(user.id, payload.source === "voice" ? "voice" : "button"));
+        return true;
+      }
+      if (pathname === "/api/sos" && request.method === "GET") {
+        sendJson(response, 200, { alerts: database.getSosAlerts(user.id) });
+        return true;
+      }
+      const sosMatch = pathname.match(/^\/api\/sos\/([0-9a-f-]{36})\/close$/i);
+      if (sosMatch && request.method === "POST") {
+        sendJson(response, 200, { alert: database.closeSosAlert(user.id, sosMatch[1]) });
         return true;
       }
       sendJson(response, 404, { error: "API endpoint not found." });

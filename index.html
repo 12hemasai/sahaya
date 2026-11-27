@@ -43,6 +43,11 @@
           </span>
         </a>
 
+        <div class="language-switch" role="group" aria-label="Language / భాష">
+          <button type="button" data-set-language="en" aria-pressed="true">English</button>
+          <button type="button" data-set-language="te" aria-pressed="false" lang="te">తెలుగు</button>
+        </div>
+
         <nav class="top-navigation" aria-label="Main navigation">
           <button class="nav-link is-current" type="button" data-view-link="home" aria-current="page">Home</button>
           <button class="nav-link" type="button" data-view-link="reminders">Reminders</button>
@@ -195,6 +200,12 @@
             <p class="orb-status" id="scamCheckResult" role="status" aria-live="polite"></p>
           </div>
 
+          <section class="sos-history" aria-labelledby="sosHistoryTitle">
+            <h2 id="sosHistoryTitle">Recent SOS alerts</h2>
+            <p class="quiet-note" id="sosHistoryNote">Say “help”, “SOS” or “sahayam”, or press the red SOS button, to show a family alert.</p>
+            <ul id="sosHistoryList"></ul>
+          </section>
+
           <form class="settings-form" id="familyForm">
             <label for="trustedName">Trusted contact name</label>
             <input id="trustedName" name="trustedName" type="text" placeholder="e.g. Alex" />
@@ -238,10 +249,10 @@
             <label for="preferredName">What should VANI call you?</label>
             <input id="preferredName" name="preferredName" type="text" placeholder="Your preferred name" />
 
-            <label for="fontScale">Text size: <span id="fontScaleLabel">100%</span></label>
+            <label for="fontScale"><span class="label-text">Text size:</span> <span id="fontScaleLabel">100%</span></label>
             <input id="fontScale" name="fontScale" type="range" min="0.9" max="1.35" step="0.05" value="1" />
 
-            <label for="speechRate">Speaking speed: <span id="speechRateLabel">Normal</span></label>
+            <label for="speechRate"><span class="label-text">Speaking speed:</span> <span id="speechRateLabel">Normal</span></label>
             <input id="speechRate" name="speechRate" type="range" min="0.7" max="1.2" step="0.05" value="0.95" />
 
             <label class="check-row">
@@ -270,6 +281,11 @@
         </section>
       </main>
 
+      <button class="sos-button" id="sosButton" type="button" aria-label="Emergency help: show family alert">
+        <span class="sos-pulse" aria-hidden="true"></span>
+        <span class="sos-text">SOS</span>
+      </button>
+
       <footer class="footer">
         <span>SAHAYA · VANI Companion</span>
         <span>Your digital safety & everyday companion</span>
@@ -278,6 +294,11 @@
 
     <!-- WELCOME / AUTH DIALOG -->
     <dialog class="auth-dialog" id="authDialog" aria-labelledby="welcomeTitleAuth">
+      <div class="language-switch auth-language-switch" role="group" aria-label="Language / భాష">
+        <button type="button" data-set-language="en" aria-pressed="true">English</button>
+        <button type="button" data-set-language="te" aria-pressed="false" lang="te">తెలుగు</button>
+      </div>
+
       <div class="auth-brand" id="authBrand" aria-hidden="true" hidden>
         <span class="auth-brand-mark">
           <svg viewBox="0 0 64 64" fill="none">
@@ -316,24 +337,24 @@
         <ul class="welcome-topics" aria-label="VANI can help with">
           <li>
             <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="7" y="2.5" width="10" height="19" rx="2.5" stroke="currentColor" stroke-width="1.8" /><path d="M11 18.5h2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" /></svg>
-            Phone help
+            <span class="topic-text">Phone help</span>
           </li>
           <li>
             <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4.5 19.5 5.6 16A8 8 0 1 1 8.4 18.6Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" /></svg>
-            WhatsApp
+            <span class="topic-text">WhatsApp</span>
           </li>
           <li>
             <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 2.8 19.5 6v5.6c0 4.4-3.1 8.2-7.5 9.6-4.4-1.4-7.5-5.2-7.5-9.6V6Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" /><path d="m8.8 12 2.2 2.2 4.2-4.4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" /></svg>
-            Safe UPI
+            <span class="topic-text">Safe UPI</span>
           </li>
           <li>
             <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6.5 16.5V11a5.5 5.5 0 0 1 11 0v5.5l1.5 2H5Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" /><path d="M10 21h4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" /></svg>
-            Reminders
+            <span class="topic-text">Reminders</span>
           </li>
         </ul>
         <div class="form-actions">
           <button class="primary-button" id="quickDemoButton" type="button">
-            <span class="demo-label">Try Demo
+            <span class="demo-label"><span class="demo-text">Try Demo</span>
               <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M5 12h13m-5-5 5 5-5 5" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" /></svg>
             </span>
             <span class="demo-note">No sign-up needed</span>
@@ -343,7 +364,7 @@
         </div>
         <p class="welcome-trust">
           <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="5" y="10.5" width="14" height="10" rx="2.5" stroke="currentColor" stroke-width="1.8" /><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5" stroke="currentColor" stroke-width="1.8" /></svg>
-          Private by design · Conversations are not saved
+          <span class="trust-text">Private by design · Conversations are not saved</span>
         </p>
       </section>
 
@@ -454,8 +475,25 @@
       </div>
     </dialog>
 
+    <!-- SOS FAMILY ALERT (in-app: nothing is sent automatically) -->
+    <dialog class="sos-dialog" id="sosDialog" aria-labelledby="sosTitle">
+      <div class="sos-icon" aria-hidden="true">SOS</div>
+      <h2 id="sosTitle">Family alert</h2>
+      <p class="sos-message" id="sosMessage"></p>
+      <p class="sos-time" id="sosTime"></p>
+      <div class="sos-actions">
+        <a class="sos-action sos-call" id="sosCallButton" href="#" hidden>
+          <span class="sos-action-text">Call</span> <span id="sosCallName"></span>
+        </a>
+        <button class="sos-action sos-share" id="sosShareButton" type="button"><span class="sos-action-text">Send message</span></button>
+      </div>
+      <p class="sos-emergency" id="sosEmergencyNote">If you are in danger, call 112 now.</p>
+      <button class="secondary-button sos-cancel" id="sosCancelButton" type="button">I’m OK</button>
+    </dialog>
+
     <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
 
+    <script src="./i18n.js" defer></script>
     <script src="./reminder-intents.js" defer></script>
     <script src="./app.js" defer></script>
   </body>

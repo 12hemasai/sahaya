@@ -1,7 +1,7 @@
 "use strict";
 
-const CACHE_NAME = "sahaya-shell-v27";
-const APP_SHELL = ["/", "/style.css", "/app.js", "/reminder-intents.js", "/manifest.webmanifest", "/icon.svg"];
+const CACHE_NAME = "sahaya-shell-v28";
+const APP_SHELL = ["/", "/style.css", "/app.js", "/i18n.js", "/reminder-intents.js", "/manifest.webmanifest", "/icon.svg"];
 const AUDIO_MANIFEST = "/audio/manifest.json";
 
 // Pre-recorded voice clips listed in /audio/manifest.json are cached at install so VANI's
@@ -117,7 +117,8 @@ self.addEventListener("fetch", (event) => {
     url.pathname === "/index.html" ||
     url.pathname === "/style.css" ||
     url.pathname === "/app.js" ||
-    url.pathname === "/reminder-intents.js";
+    url.pathname === "/reminder-intents.js" ||
+    url.pathname === "/i18n.js";
   if (isAppShell) return networkFirst(event, url.pathname === "/" ? "/" : url.pathname);
   cacheFirst(event);
 });

@@ -95,6 +95,9 @@ const DATA_ENDPOINTS = [
   ["POST", "/api/chat", { messages: [{ role: "user", content: "hi" }] }],
   ["POST", "/api/voice/speech", { text: "hi" }],
   ["POST", "/api/voice/transcribe", { audioBase64: "eA==", mimeType: "audio/webm" }],
+  ["GET", "/api/sos"],
+  ["POST", "/api/sos", { source: "voice" }],
+  ["POST", `/api/sos/${FAKE_ID}/close`, {}],
 ];
 
 async function normalModeTests() {
@@ -169,6 +172,9 @@ async function normalModeTests() {
     await check("Pause reminder → 200", a.call("POST", `/api/reminders/${id}/pause`), 200, (r) => r.json?.reminder?.status === "paused" || `status ${r.json?.reminder?.status}`);
     await check("Resume reminder → 200", a.call("POST", `/api/reminders/${id}/resume`), 200, (r) => r.json?.reminder?.status === "active" || `status ${r.json?.reminder?.status}`);
     await check("Resolve reminder with invalid action → 400", a.call("POST", `/api/reminders/${id}/resolve`, { action: "explode" }), 400);
+    await check("Snooze for 5 minutes → next alert in 5 minutes", a.call("POST", `/api/reminders/${id}/resolve`, { action: "snoozed", minutes: 5 }), 200,
+      (r) => (r.json?.reminder?.nextAt - Date.now() <= 5 * 60_000 && r.json.reminder.nextAt - Date.now() > 4 * 60_000) || JSON.stringify(r.json));
+    await check("Snooze for 500 minutes → 400", a.call("POST", `/api/reminders/${id}/resolve`, { action: "snoozed", minutes: 500 }), 400);
     await check("Resolve reminder as taken → 200", a.call("POST", `/api/reminders/${id}/resolve`, { action: "taken" }), 200);
     await check("GET /api/reminders/due → 200", a.call("GET", "/api/reminders/due"), 200);
 
@@ -184,6 +190,13 @@ async function normalModeTests() {
     await check("Save trusted contact without consent → 400", a.call("PUT", "/api/trusted-contact", { name: "Daughter", contact: "98765 43210", consent: false, shareConversation: false }), 400);
     await check("Save trusted contact with consent → 200", a.call("PUT", "/api/trusted-contact", { name: "Daughter", contact: "98765 43210", consent: true, shareConversation: true }), 200);
     await check("Get trusted contact → 200", a.call("GET", "/api/trusted-contact"), 200, (r) => r.json?.contact?.name === "Daughter" || "missing");
+
+    // SOS family alert
+    const sos = await check("SOS by voice → 201 with the trusted contact", a.call("POST", "/api/sos", { source: "voice" }), 201,
+      (r) => (r.json?.alert?.status === "open" && r.json.alert.source === "voice" && r.json.contact?.name === "Daughter") || JSON.stringify(r.json));
+    await check("SOS history lists the open alert", a.call("GET", "/api/sos"), 200, (r) => r.json?.alerts?.[0]?.status === "open" || JSON.stringify(r.json));
+    await check("Second account can't see or close the alert", b.call("POST", `/api/sos/${sos?.json?.alert?.id}/close`, {}), 400);
+    await check("Close SOS (I'm OK) → 200", a.call("POST", `/api/sos/${sos?.json?.alert?.id}/close`, {}), 200, (r) => r.json?.alert?.status === "closed" || JSON.stringify(r.json));
     await check("Second account can't see the contact", b.call("GET", "/api/trusted-contact"), 200, (r) => r.json?.contact == null || "leaked");
     await check("Delete trusted contact → 200", a.call("DELETE", "/api/trusted-contact"), 200, (r) => r.json?.contact === null || "not cleared");
 
