@@ -113,7 +113,8 @@ async function normalModeTests() {
       (r) => /id="appShell"\s+hidden/.test(r.text) || "app shell is not hidden by default");
     await check("Page CSP allows same-origin and blob: audio", fetch(base + "/").then((r) => ({ status: r.status, csp: r.headers.get("content-security-policy") })), 200,
       (r) => /media-src 'self' blob:/.test(r.csp) || r.csp);
-    await check("GET /api/health responds", anon.call("GET", "/api/health"), [200, 503]);
+    await check("GET /api/health → 200 even with no AI; says AI is not set up", anon.call("GET", "/api/health"), 200,
+      (r) => (r.json?.status === "ok" && r.json.available === false && /not set up/i.test(r.json.message)) || JSON.stringify(r.json));
 
     // Pre-recorded voice clips (public/audio/)
     await check("GET /audio/manifest.json → 200 JSON", anon.call("GET", "/audio/manifest.json"), 200,
@@ -188,9 +189,14 @@ async function normalModeTests() {
 
     // Providers that are not configured / not running
     await check("Chat with no messages → 400", a.call("POST", "/api/chat", { messages: [] }), 400);
-    await check("Chat with Ollama not running → clear error", a.call("POST", "/api/chat", { messages: [{ role: "user", content: "Hello VANI" }] }), [502, 503, 504]);
+    await check("Chat with no AI → 200 notice \"AI chat is not set up\"", a.call("POST", "/api/chat", { messages: [{ role: "user", content: "Hello VANI" }] }), 200,
+      (r) => (r.json?.notice === "ai-not-set-up" && /AI chat is not set up/.test(r.json.reply)) || JSON.stringify(r.json));
+    await check("Current-information question with no key → 200 notice \"Search key not set\"", a.call("POST", "/api/chat", { messages: [{ role: "user", content: "What is today's weather in Vijayawada?" }] }), 200,
+      (r) => (r.json?.notice === "search-not-set" && /^Search key not set/.test(r.json.reply)) || JSON.stringify(r.json));
     await check("Speech with no server voice → 503, fallback browser", a.call("POST", "/api/voice/speech", { text: "Hello" }), 503,
       (r) => r.json?.fallback === "browser" || JSON.stringify(r.json));
+    await check("Integrations report AI not set up and search key not set", a.call("GET", "/api/integrations"), 200,
+      (r) => (r.json?.ai?.setUp === false && r.json.search?.configured === false) || JSON.stringify({ ai: r.json?.ai, search: r.json?.search }));
     await check("Integrations report no server voice, browser fallback on", a.call("GET", "/api/integrations"), 200,
       (r) => (r.json?.textToSpeech?.configured === false && r.json.textToSpeech.browserFallback === true) || JSON.stringify(r.json?.textToSpeech));
     await check("Transcribe without SARVAM_API_KEY → error", a.call("POST", "/api/voice/transcribe", { audioBase64: Buffer.from("x").toString("base64"), mimeType: "audio/webm" }), [400, 503]);
@@ -223,7 +229,10 @@ function startFakeVoiceService(port) {
     let body = "";
     req.on("data", (d) => { body += d; });
     req.on("end", () => {
-      if (req.method === "POST" && req.url === "/synthesize") {
+      if (req.method === "GET" && req.url === "/health") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ status: "ok" }));
+      } else if (req.method === "POST" && req.url === "/synthesize") {
         service.calls.push(JSON.parse(body));
         const clip = Buffer.concat([Buffer.from("ID3"), Buffer.alloc(200, 7)]);
         res.writeHead(200, { "Content-Type": "audio/mpeg", "Content-Length": clip.length });
@@ -244,8 +253,9 @@ async function serverVoiceTests() {
     await server.ready;
     const anon = new Client(server.base);
     const user = new Client(server.base);
+    for (let i = 0; i < 25 && !/Voice:/.test(server.log); i++) await new Promise((resolve) => setTimeout(resolve, 200));
     await check("Server log names the voice order", Promise.resolve({ status: 200 }), 200,
-      () => /Voice: Indic Parler-TTS \(self-hosted\) -> browser speech \(fallback\)/.test(server.log) || server.log);
+      () => /Voice: Indic Parler-TTS \(self-hosted\) -> browser speech/.test(server.log) || server.log);
     await check("GET /api/welcome-voice → provider server", anon.call("GET", "/api/welcome-voice"), 200, (r) => r.json?.provider === "server" || JSON.stringify(r.json));
     await check("GET /api/welcome-voice/audio (signed out) → 200 audio/mpeg from local", anon.call("GET", "/api/welcome-voice/audio"), 200,
       (r) => (r.type === "audio/mpeg" && r.headers.get("x-tts-provider") === "local" && r.bytes?.length === 203) || `${r.type} ${r.headers.get("x-tts-provider")}`);
@@ -281,10 +291,43 @@ async function serverVoiceTests() {
     await check("Speech when the voice service is unreachable → 503, fallback browser", user.call("POST", "/api/voice/speech", { text: "Hello" }), 503,
       (r) => r.json?.fallback === "browser" || JSON.stringify(r.json));
     await check("Welcome audio when the voice service is unreachable → 503", new Client(down.base).call("GET", "/api/welcome-voice/audio"), 503);
+    await check("Welcome voice falls back to the browser when the service is down", new Client(down.base).call("GET", "/api/welcome-voice"), 200,
+      (r) => r.json?.provider === "browser" || JSON.stringify(r.json));
   } catch (error) {
     record("voice-down run", false, `${error.message}\n${down.log}`);
   } finally {
     down.stop();
+  }
+}
+
+async function dockerDefaultsTests() {
+  section("Docker defaults, no optional profiles (voice and AI hosts do not exist)");
+  const server = startServer(4193, { HOST: "0.0.0.0", LOCAL_TTS_URL: "http://tts:8001", OLLAMA_URL: "http://ollama:11434", OLLAMA_MODEL: "qwen3:1.7b" });
+  try {
+    await server.ready;
+    await new Promise((resolve) => setTimeout(resolve, 2500)); // let the startup status lines print
+    await check("Starts and logs what is not set up", Promise.resolve({ status: 200 }), 200,
+      () => (/not reachable/.test(server.log) && /AI chat .*not set up/.test(server.log) && /search key not set/.test(server.log)) || server.log);
+    await check("Welcome screen is served", new Client(server.base).call("GET", "/"), 200, (r) => /welcomeTitleAuth/.test(r.text) || "no welcome markup");
+    await check("Welcome voice → browser (voice profile not running)", new Client(server.base).call("GET", "/api/welcome-voice"), 200,
+      (r) => r.json?.provider === "browser" || JSON.stringify(r.json));
+    const user = new Client(server.base);
+    await check("Register works", user.call("POST", "/api/register", { username: `dock-${Date.now().toString(36)}`, password: "Correct horse 123", name: "Docker" }), 201);
+    const started = Date.now();
+    const speech = await check("Speech → 503 fallback browser, quickly", user.call("POST", "/api/voice/speech", { text: "Hello" }), 503,
+      (r) => (r.json?.fallback === "browser" && Date.now() - started < 5000) || `${Date.now() - started} ms ${JSON.stringify(r.json)}`);
+    await check("Chat → \"AI chat is not set up\" notice", user.call("POST", "/api/chat", { messages: [{ role: "user", content: "How do I make a video call?" }] }), 200,
+      (r) => r.json?.notice === "ai-not-set-up" || JSON.stringify(r.json));
+    await check("Search question → \"Search key not set\" notice", user.call("POST", "/api/chat", { messages: [{ role: "user", content: "What is the latest news today?" }] }), 200,
+      (r) => r.json?.notice === "search-not-set" || JSON.stringify(r.json));
+    await check("Reminders work", user.call("POST", "/api/reminders", { title: "Take BP tablet", medicine: "BP tablet", frequency: "daily", scheduledAt: Date.now() + 3_600_000, timezone: "Asia/Kolkata" }), 201);
+    await check("Server is still healthy after all of that", new Client(server.base).call("GET", "/api/health"), 200);
+    void speech;
+  } catch (error) {
+    record("docker-defaults run", false, `${error.message}
+${server.log}`);
+  } finally {
+    server.stop();
   }
 }
 
@@ -317,6 +360,7 @@ async function productionTests() {
 (async () => {
   await normalModeTests();
   await serverVoiceTests();
+  await dockerDefaultsTests();
   await productionTests();
 
   const rows = results.filter((r) => !r.section);

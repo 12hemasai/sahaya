@@ -2,6 +2,12 @@
 #   docker compose up
 # then open http://localhost:4173. No .env file and no API keys are needed.
 #
+# Optional heavy services (not started by default):
+#   docker compose --profile voice up    # + self-hosted natural voice (Indic Parler-TTS, several GB)
+#   docker compose --profile ai up       # + AI chat (Ollama; downloads the model once)
+#   docker compose --profile voice --profile ai up
+# Without them, SAHAYA uses the browser's own voice and says "AI chat is not set up".
+#
 # Settings are optional: copy .env.example to .env to change them.
 
 services:
@@ -15,13 +21,53 @@ services:
       - path: .env
         required: false
     environment:
+      # Fixed inside Docker (these override .env, which may hold values for running without Docker).
       HOST: 0.0.0.0
       PORT: "4173"
       SAHAYA_DB_PATH: /app/data/sahaya.sqlite
       TTS_CACHE_DIR: /app/data/tts-cache
+      LOCAL_TTS_URL: http://tts:8001
+      OLLAMA_URL: http://ollama:11434
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen3:1.7b}
     volumes:
       - sahaya-data:/app/data
+
+  # --profile voice: Indic Parler-TTS. Not published to the host; only the app can reach it.
+  # The first start downloads the model (several GB) and generation is slow on CPU (see DEPLOY.md).
+  tts:
+    build: ./tts-service
+    profiles: ["voice"]
+    restart: unless-stopped
+    environment:
+      TTS_DEVICE: ${TTS_DEVICE:-}
+      TTS_VOICE_DESCRIPTION: ${TTS_VOICE_DESCRIPTION:-}
+      HF_TOKEN: ${HF_TOKEN:-}
+    volumes:
+      - tts-models:/models
+
+  # --profile ai: Ollama for open-ended questions. Not published to the host.
+  ollama:
+    image: ollama/ollama:latest
+    profiles: ["ai"]
+    restart: unless-stopped
+    volumes:
+      - ollama-models:/root/.ollama
+
+  # --profile ai: downloads the chat model once, then exits.
+  ollama-pull:
+    image: ollama/ollama:latest
+    profiles: ["ai"]
+    depends_on:
+      - ollama
+    restart: "no"
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+      MODEL: ${OLLAMA_MODEL:-qwen3:1.7b}
+    entrypoint: ["/bin/sh", "-c"]
+    command: ["until ollama list >/dev/null 2>&1; do sleep 2; done; ollama pull \"$$MODEL\""]
 
 volumes:
   # The SQLite database and the voice cache survive restarts and rebuilds.
   sahaya-data:
+  tts-models:
+  ollama-models:

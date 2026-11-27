@@ -19,6 +19,8 @@ const integrations = require("./integrations");
 const MAX_TEXT_LENGTH = 2500;
 const DEFAULT_LOCAL_VOICE = "Mary speaks slowly and warmly in a calm, clear voice. The recording is very clear with no background noise.";
 const EXTENSIONS = { "audio/mpeg": "mp3", "audio/wav": "wav", "audio/ogg": "ogg" };
+const HEALTH_CACHE_MS = 15_000; // how long a /health result is reused
+const HEALTH_RETRY_MS = 30_000; // how long a provider that is down is skipped
 
 class TtsError extends Error {
   constructor(message, statusCode = 503) {
@@ -55,6 +57,15 @@ function createLocalProvider(env, fetchImpl) {
     label: "Indic Parler-TTS (self-hosted)",
     voice,
     configured: Boolean(url),
+    // True when the voice service answers /health. With docker compose, it only runs with --profile voice.
+    async health() {
+      try {
+        const response = await fetchImpl(`${url}/health`, { signal: AbortSignal.timeout(2000) });
+        return response.ok;
+      } catch {
+        return false;
+      }
+    },
     async synthesize(text) {
       let response;
       try {
@@ -99,8 +110,25 @@ function createTts({
   const browserFallback = !isFalsy(env.SAHAYA_ALLOW_BROWSER_TTS);
   const memory = new Map(); // key -> { audio, contentType }, oldest first
   const pending = new Map(); // key -> Promise, so concurrent requests for the same phrase generate once
+  const health = new Map(); // provider id -> { ok, checkedAt }
   let memoryBytes = 0;
   let diskReady = false;
+
+  // A provider that is down (for example the voice profile is not started) is skipped for a while
+  // instead of being retried on every sentence.
+  function recentlyDown(provider) {
+    const entry = health.get(provider.id);
+    return Boolean(entry && !entry.ok && Date.now() - entry.checkedAt < HEALTH_RETRY_MS);
+  }
+
+  async function refreshHealth({ force = false } = {}) {
+    await Promise.all(providers.filter((provider) => provider.health).map(async (provider) => {
+      const entry = health.get(provider.id);
+      if (!force && entry && Date.now() - entry.checkedAt < HEALTH_CACHE_MS) return;
+      health.set(provider.id, { ok: await provider.health(), checkedAt: Date.now() });
+    }));
+    return status();
+  }
 
   function cacheKey(provider, text) {
     return crypto.createHash("sha256").update(`${provider.id}\n${provider.voice}\n${text}`).digest("hex");
@@ -185,26 +213,39 @@ function createTts({
     }
     const failures = [];
     for (const provider of providers) {
+      if (recentlyDown(provider)) {
+        failures.push(`${provider.id}: not reachable`);
+        continue;
+      }
       try {
-        return await fromProvider(provider, text);
+        const result = await fromProvider(provider, text);
+        if (provider.health) health.set(provider.id, { ok: true, checkedAt: Date.now() });
+        return result;
       } catch (error) {
+        if (provider.health) health.set(provider.id, { ok: false, checkedAt: Date.now() });
         failures.push(`${provider.id}: ${error.message}`);
       }
     }
-    console.warn(`All server voices failed. ${failures.join(" | ")}`);
-    throw new TtsError("VANI's voice is unavailable right now.", 503);
+    console.warn(`No server voice could speak; the browser voice will be used. ${failures.join(" | ")}`);
+    throw new TtsError("VANI's natural voice is not available right now.", 503);
   }
 
+  // `ready` is true when at least one server voice is expected to work right now.
   function status() {
+    const list = providers.map(({ id, label, health: hasHealthCheck }) => {
+      const entry = health.get(id);
+      return { id, label, available: hasHealthCheck ? (entry ? entry.ok : null) : true };
+    });
     return {
       configured: providers.length > 0,
-      providers: providers.map(({ id, label }) => ({ id, label })),
+      ready: list.some((provider) => provider.available !== false),
+      providers: list,
       browserFallback,
       language: "en-IN",
     };
   }
 
-  return { synthesize, status };
+  return { synthesize, status, refreshHealth };
 }
 
 module.exports = { createTts, detectAudioType, normalizeText, TtsError };

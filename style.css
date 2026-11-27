@@ -754,6 +754,17 @@ body[data-vani-state="error"] .orb-aura { filter: saturate(0.72); }
 .form-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 9px; margin-top: 14px; }
 .account-name { color: var(--muted); font-size: 13px; }
 .quiet-note { color: #758197; font-size: 12.5px; line-height: 1.8; }
+
+/* Profile → Services: which optional parts are set up */
+.service-status { width: min(100%, 650px); margin: 28px 0; }
+.service-status h2 { margin: 0 0 4px; font-size: 18px; }
+.service-status ul { display: grid; gap: 8px; margin: 12px 0 0; padding: 0; list-style: none; }
+.service-status li { display: grid; gap: 2px; padding: 12px 14px 12px 40px; border: 1px solid var(--line); border-radius: 14px; background: #ffffff; position: relative; }
+.service-status li::before { position: absolute; left: 14px; top: 13px; width: 14px; height: 14px; border-radius: 50%; content: ""; }
+.service-status li.service-ok::before { background: #2f8f5b; }
+.service-status li.service-off::before { background: #c58a2c; }
+.service-status li span { color: #4b5870; font-size: 13.5px; }
+.notice-message { border-left: 4px solid #c58a2c; }
 .footer { min-height: 65px; display: flex; align-items: center; justify-content: space-between; gap: 14px; border-top: 1px solid var(--line); color: #7d879a; font: 12px/1.5 "Plus Jakarta Sans", sans-serif; }
 
 /* =========================================================

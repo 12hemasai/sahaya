@@ -1,7 +1,0 @@
-# HTTPS reverse proxy for SAHAYA (docker compose --profile https up -d).
-# Caddy gets and renews a certificate for $DOMAIN automatically.
-# "tts:4173" is the SAHAYA app: it shares the tts container's network namespace (see docker-compose.yml).
-{$DOMAIN} {
-	encode gzip
-	reverse_proxy tts:4173
-}

@@ -1,6 +1,7 @@
 # SAHAYA voice service (Indic Parler-TTS).
+# Started with: docker compose --profile voice up
 # CPU build by default. For an NVIDIA GPU build:
-#   docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d --build
+#   docker compose -f docker-compose.yml -f docker-compose.gpu.yml --profile voice up --build
 FROM python:3.11-slim
 
 ARG TORCH_INDEX_URL=https://download.pytorch.org/whl/cpu
@@ -20,5 +21,7 @@ USER tts
 # The model (several GB) is downloaded on first start and kept in this volume.
 ENV HF_HOME=/models PYTHONUNBUFFERED=1
 
-# Bound to 127.0.0.1: only processes sharing this container's network (server.js) can reach it.
-CMD ["uvicorn", "app:app", "--host", "127.0.0.1", "--port", "8001", "--workers", "1"]
+# Listens inside the container only. docker-compose.yml never publishes this port to the host, so only
+# the SAHAYA app container (on the same Compose network) can reach it. Without Docker, run it with
+# --host 127.0.0.1 so it stays private to this computer.
+CMD ["uvicorn", "app:app", "--host", "0.0.0.0", "--port", "8001", "--workers", "1"]

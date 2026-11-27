@@ -165,12 +165,37 @@ async function readApiPayload(request, limit = 24 * 1024) {
   return body;
 }
 
-// "server": a server voice will generate the audio; "browser": only the browser's own voice; "none": no voice.
-function welcomeVoiceProvider() {
-  const status = tts.status();
-  if (status.configured) return "server";
+// "server": a server voice is configured and reachable; "browser": only the browser's own voice; "none": no voice.
+async function welcomeVoiceProvider() {
+  const status = await tts.refreshHealth();
+  if (status.configured && status.ready) return "server";
   return status.browserFallback ? "browser" : "none";
 }
+
+// ----- Optional AI (Ollama). With docker compose it only runs with --profile ai. -----
+const AI_NOT_SET_UP = "AI chat is not set up. Start it with “docker compose --profile ai up”, or install Ollama on this computer.";
+let aiStatusCache = { checkedAt: 0, value: null };
+
+async function aiStatus() {
+  if (aiStatusCache.value && Date.now() - aiStatusCache.checkedAt < 10_000) return aiStatusCache.value;
+  let value;
+  try {
+    const ollamaResponse = await fetch(`${OLLAMA_URL}/api/tags`, { signal: AbortSignal.timeout(2000) });
+    if (!ollamaResponse.ok) throw new Error(`HTTP ${ollamaResponse.status}`);
+    const data = await ollamaResponse.json();
+    const models = Array.isArray(data.models) ? data.models : [];
+    const hasModel = models.some((item) => item.name === MODEL || item.model === MODEL);
+    value = hasModel
+      ? { available: true, setUp: true, model: MODEL, message: "Ready" }
+      : { available: false, setUp: true, model: MODEL, message: `The AI model ${MODEL} is still downloading or not installed yet. With Docker it downloads automatically; otherwise run “ollama pull ${MODEL}”.` };
+  } catch {
+    value = { available: false, setUp: false, model: MODEL, message: AI_NOT_SET_UP };
+  }
+  aiStatusCache = { checkedAt: Date.now(), value };
+  return value;
+}
+
+const SEARCH_NOT_SET = "Search key not set. I can’t look up today’s news, weather or prices yet. Add SERPAPI_API_KEY to enable web search. You can still ask me how to use your phone, WhatsApp or UPI.";
 
 // The welcome phrase is fixed and cached by the voice layer after the first request.
 // A failed attempt is not retried for a minute, so signed-out visitors cannot repeatedly spend provider calls.
@@ -233,13 +258,13 @@ async function handleAccountApi(request, response, pathname) {
   }
 
   if (pathname === "/api/welcome-voice" && request.method === "GET") {
-    sendJson(response, 200, { text: WELCOME_TEXT, provider: welcomeVoiceProvider(), browserFallback: tts.status().browserFallback });
+    sendJson(response, 200, { text: WELCOME_TEXT, provider: await welcomeVoiceProvider(), browserFallback: tts.status().browserFallback });
     return true;
   }
 
   if (pathname === "/api/welcome-voice/audio" && request.method === "GET") {
-    if (welcomeVoiceProvider() !== "server") {
-      sendJson(response, 503, { error: "No server voice is configured.", fallback: tts.status().browserFallback ? "browser" : null });
+    if (await welcomeVoiceProvider() !== "server") {
+      sendJson(response, 503, { error: "The natural voice service is not set up.", fallback: tts.status().browserFallback ? "browser" : null });
       return true;
     }
     try {
@@ -269,7 +294,8 @@ async function handleAccountApi(request, response, pathname) {
     if (!user) return true;
     try {
       if (pathname === "/api/integrations" && request.method === "GET") {
-        sendJson(response, 200, { ...integrations.getIntegrationStatus(), textToSpeech: tts.status() });
+        const [textToSpeech, ai] = await Promise.all([tts.refreshHealth(), aiStatus()]);
+        sendJson(response, 200, { ...integrations.getIntegrationStatus(), textToSpeech, ai });
         return true;
       }
       if (pathname === "/api/chat" && request.method === "POST") {
@@ -429,25 +455,16 @@ function systemPrompt(userName, searchResults = []) {
   ].join(" ");
 }
 
+// Public health check. The app itself is healthy even when the optional AI is not set up.
 async function handleHealth(response) {
-  try {
-    const ollamaResponse = await fetch(`${OLLAMA_URL}/api/tags`, { signal: AbortSignal.timeout(2000) });
-    if (!ollamaResponse.ok) throw new Error(`Ollama returned HTTP ${ollamaResponse.status}.`);
-    const data = await ollamaResponse.json();
-    const models = Array.isArray(data.models) ? data.models : [];
-    const hasModel = models.some((item) => item.name === MODEL);
-    sendJson(response, 200, {
-      available: hasModel,
-      model: MODEL,
-      message: hasModel ? "Ready" : `Ollama is running, but ${MODEL} is not installed.`,
-    });
-  } catch (error) {
-    sendJson(response, 200, {
-      available: false,
-      model: MODEL,
-      message: error.name === "TimeoutError" ? "Ollama did not respond." : "Ollama is not running.",
-    });
-  }
+  const ai = await aiStatus();
+  sendJson(response, 200, { status: "ok", ...ai });
+}
+
+// A "not set up" answer is sent as VANI's reply (200 + notice), so the app shows and speaks it
+// instead of failing. The notice tells the app not to keep it in the conversation history.
+function sendNotice(response, notice, reply) {
+  sendJson(response, 200, { reply, notice, sources: [] });
 }
 
 async function handleChat(request, response, user) {
@@ -474,12 +491,23 @@ async function handleChat(request, response, user) {
   }
 
   let searchResults = [];
-  if (integrations.needsWebSearch(messages[messages.length - 1].content) && process.env.SERPAPI_API_KEY?.trim()) {
+  const latest = messages[messages.length - 1].content;
+  if (integrations.needsWebSearch(latest)) {
+    if (!process.env.SERPAPI_API_KEY?.trim()) {
+      sendNotice(response, "search-not-set", SEARCH_NOT_SET);
+      return;
+    }
     try {
-      searchResults = await integrations.searchWeb(messages[messages.length - 1].content, "en-IN");
+      searchResults = await integrations.searchWeb(latest, "en-IN");
     } catch {
       searchResults = [];
     }
+  }
+
+  const ai = await aiStatus();
+  if (!ai.available) {
+    sendNotice(response, ai.setUp ? "ai-model-missing" : "ai-not-set-up", ai.message);
+    return;
   }
 
   try {
@@ -503,11 +531,12 @@ async function handleChat(request, response, user) {
     });
 
     if (!ollamaResponse.ok) {
-      sendJson(response, 502, {
-        error: ollamaResponse.status === 404
-          ? `The ${MODEL} model is not installed. Run "ollama pull ${MODEL}" and try again.`
-          : `Ollama could not answer (HTTP ${ollamaResponse.status}).`,
-      });
+      aiStatusCache = { checkedAt: 0, value: null };
+      if (ollamaResponse.status === 404) {
+        sendNotice(response, "ai-model-missing", `The AI model ${MODEL} is still downloading or not installed yet. Please try again in a few minutes.`);
+      } else {
+        sendJson(response, 502, { error: `The AI could not answer (HTTP ${ollamaResponse.status}). Please try again.` });
+      }
       return;
     }
 
@@ -520,11 +549,12 @@ async function handleChat(request, response, user) {
     sendJson(response, 200, { reply: reply.trim(), sources: searchResults.map(({ title, link }) => ({ title, link })) });
   } catch (error) {
     const isTimeout = error.name === "TimeoutError" || error.name === "AbortError";
-    sendJson(response, 502, {
-      error: isTimeout
-        ? "The local AI took too long to respond."
-        : "Could not connect to Ollama. Check that the Ollama app is running.",
-    });
+    if (isTimeout) {
+      sendJson(response, 504, { error: "The AI took too long to answer. Please try a shorter question." });
+      return;
+    }
+    aiStatusCache = { checkedAt: 0, value: null };
+    sendNotice(response, "ai-not-set-up", AI_NOT_SET_UP);
   }
 }
 
@@ -604,11 +634,14 @@ const server = http.createServer(async (request, response) => {
   serveStatic(request, response, url.pathname);
 });
 
-server.listen(PORT, HOST, () => {
-  console.log(`SAHAYA (English-only) is running at http://${HOST}:${PORT}`);
-  console.log(`Local AI model: ${MODEL} (${OLLAMA_URL})`);
-  const voice = tts.status();
-  console.log(`Voice: ${voice.configured ? voice.providers.map((provider) => provider.label).join(" -> ") : "no server voice"}${voice.browserFallback ? " -> browser speech (fallback)" : ""}`);
+server.listen(PORT, HOST, async () => {
+  console.log(`SAHAYA is running at http://${HOST}:${PORT}`);
+  // Optional services: report what is set up, never fail because of them.
+  const [voice, ai] = await Promise.all([tts.refreshHealth({ force: true }), aiStatus()]);
+  const voiceList = voice.providers.map((provider) => `${provider.label}${provider.available === false ? " (not reachable)" : ""}`);
+  console.log(`Voice: ${[...voiceList, ...(voice.browserFallback ? ["browser speech"] : [])].join(" -> ") || "none"}`);
+  console.log(`AI chat (${MODEL} at ${OLLAMA_URL}): ${ai.available ? "ready" : ai.setUp ? "model not downloaded yet" : "not set up"}`);
+  console.log(`Web search: ${process.env.SERPAPI_API_KEY?.trim() ? "ready" : "search key not set"}`);
   if (!["127.0.0.1", "::1", "localhost"].includes(HOST)) {
     console.log(`Open http://localhost:${PORT} on this computer, or http://<this computer's IP>:${PORT} on the same network.`);
     console.log("This is plain HTTP: use HTTPS (see DEPLOY.md) before exposing it to the internet. Phones need HTTPS for the microphone.");

@@ -41,7 +41,6 @@ let profile = null;
 let reminders = [];
 let reminderHistory = [];
 let reminderEditId = null;
-let localAiAvailable = false;
 let recognitionEnabled = false;
 let resumeListeningWhenVisible = false;
 let sarvamListening = false;
@@ -446,8 +445,8 @@ async function speak(text, { preferredPhrase = "" } = {}) {
         console.warn("Pre-recorded clip could not play:", error.message);
       }
     }
-    // 2. Server voice
-    if (integrationStatus.textToSpeech?.configured) {
+    // 2. Server voice (only when one is configured and reachable)
+    if (integrationStatus.textToSpeech?.configured && integrationStatus.textToSpeech.ready !== false) {
       try {
         const audioUrl = await fetchServerSpeech(cleanText, playbackId);
         if (playbackId !== speechPlaybackId || !audioUrl) return;
@@ -732,19 +731,38 @@ async function finishCurrentReminder(action) {
   showNextDueReminder();
 }
 
-async function checkLocalAi() {
-  try {
-    const response = await fetch("/api/health", { headers: { Accept: "application/json" } });
-    const result = await response.json();
-    localAiAvailable = response.ok && result.available === true;
-  } catch {
-    localAiAvailable = false;
-  }
-}
-
 async function loadIntegrationStatus() {
   const status = await api("/api/integrations");
   integrationStatus = { ...integrationStatus, ...status };
+  renderServiceStatus();
+}
+
+// Profile → "Services": shows plainly which optional parts are set up on this server.
+function renderServiceStatus() {
+  const list = document.querySelector("#serviceStatusList");
+  if (!list) return;
+  const tts = integrationStatus.textToSpeech || {};
+  const browserRecognition = Boolean(window.SpeechRecognition || window.webkitSpeechRecognition);
+  const rows = [
+    ["Natural voice (server)", tts.configured && tts.ready
+      ? { ok: true, text: `Ready: ${tts.providers.filter((provider) => provider.available !== false).map((provider) => provider.label).join(", ")}` }
+      : { ok: false, text: tts.configured ? "Voice service not reachable. Using this device’s voice." : "Not set up. Using this device’s voice." }],
+    ["Listening (speech to text)", integrationStatus.speechToText?.configured
+      ? { ok: true, text: "Ready (Sarvam)" }
+      : browserRecognition ? { ok: true, text: "Using this browser’s speech recognition" } : { ok: false, text: "Not available in this browser. Use Chrome or Edge, or type instead." }],
+    ["AI chat", integrationStatus.ai?.available ? { ok: true, text: `Ready (${integrationStatus.ai.model})` } : { ok: false, text: integrationStatus.ai?.message || "Not set up." }],
+    ["Web search", integrationStatus.search?.configured ? { ok: true, text: "Ready" } : { ok: false, text: "Search key not set." }],
+  ];
+  list.replaceChildren(...rows.map(([name, state]) => {
+    const item = document.createElement("li");
+    item.className = state.ok ? "service-ok" : "service-off";
+    const label = document.createElement("strong");
+    label.textContent = name;
+    const detail = document.createElement("span");
+    detail.textContent = state.text;
+    item.append(label, detail);
+    return item;
+  }));
 }
 
 function setAuthStep(step) {
@@ -813,7 +831,6 @@ function showApp(user, { greet = true } = {}) {
   } else {
     void loadIntegrationStatus().catch((error) => showToast(error.message));
   }
-  void checkLocalAi();
   void checkDueReminders();
 }
 
@@ -898,13 +915,6 @@ async function sendMessage(text) {
     return;
   }
 
-  if (!localAiAvailable) {
-    appendLocalReply("The local AI (Ollama) is not running yet. Start Ollama and try again.", false);
-    requestPending = false;
-    setVaniState(sarvamListening ? "listening" : "idle");
-    return;
-  }
-
   const loadingMessage = addMessage("assistant", "One moment while I prepare an answer…", { loading: true });
   try {
     const result = await api("/api/chat", {
@@ -912,18 +922,24 @@ async function sendMessage(text) {
       body: { language: LOCALE, messages: conversation.slice(-12) },
     });
     if (typeof result.reply !== "string" || !result.reply.trim()) throw new Error("The AI returned an empty response.");
-    conversation.push({ role: "assistant", content: result.reply });
     loadingMessage.remove();
+    if (result.notice) {
+      // "AI chat is not set up" / "Search key not set": shown and spoken, but never sent back to the AI.
+      conversation.pop();
+      addMessage("assistant", result.reply).classList.add("notice-message");
+      void speak(result.reply);
+      return;
+    }
+    conversation.push({ role: "assistant", content: result.reply });
     addMessage("assistant", result.reply, { sources: Array.isArray(result.sources) ? result.sources : [] });
     updateSafetyBanner(result.reply);
     void speak(result.reply);
   } catch (error) {
     loadingMessage.remove();
+    conversation.pop();
     const reply = "Sorry, I couldn’t get an answer just now. Please try again.";
-    conversation.push({ role: "assistant", content: reply });
     addMessage("assistant", reply);
     showToast(error.message);
-    void checkLocalAi();
     setVaniState(sarvamListening ? "listening" : "idle");
   } finally {
     requestPending = false;

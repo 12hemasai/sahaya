@@ -51,7 +51,7 @@ test("detects audio formats by their first bytes", () => {
 
 test("reports no server voice and refuses to synthesize when nothing is configured", async () => {
   const tts = createTts({ env: {}, fetchImpl: fakeFetch().fetchImpl });
-  assert.deepEqual(tts.status(), { configured: false, providers: [], browserFallback: true, language: "en-IN" });
+  assert.deepEqual(tts.status(), { configured: false, ready: false, providers: [], browserFallback: true, language: "en-IN" });
   await assert.rejects(tts.synthesize("Hello"), { statusCode: 503, message: /LOCAL_TTS_URL or SARVAM_API_KEY/ });
   assert.equal(createTts({ env: { SAHAYA_ALLOW_BROWSER_TTS: "false" } }).status().browserFallback, false);
 });
@@ -92,7 +92,7 @@ test("returns 503 when every server voice fails", async () => {
   process.env.SARVAM_API_KEY = "test-key";
   const { fetchImpl } = fakeFetch({ local: "down", sarvam: "error" });
   const tts = createTts({ env: { LOCAL_TTS_URL: "http://127.0.0.1:8001", SARVAM_API_KEY: "test-key" }, fetchImpl });
-  await assert.rejects(tts.synthesize("Hello"), { statusCode: 503, message: /unavailable/ });
+  await assert.rejects(tts.synthesize("Hello"), { statusCode: 503, message: /not available/ });
   await assert.rejects(tts.synthesize("   "), { statusCode: 400 });
   await assert.rejects(tts.synthesize("x".repeat(2501)), { statusCode: 400 });
 });
@@ -120,6 +120,23 @@ test("caches by text and voice, on disk across restarts", async () => {
   } finally {
     fs.rmSync(cacheDir, { recursive: true, force: true });
   }
+});
+
+test("reports a voice service that is not running and skips it instead of retrying every sentence", async () => {
+  process.env.SARVAM_API_KEY = "";
+  const { fetchImpl, calls } = fakeFetch({ local: "down" });
+  const healthFetch = async (url, options) => {
+    if (String(url).endsWith("/health")) throw new TypeError("fetch failed");
+    return fetchImpl(url, options);
+  };
+  const tts = createTts({ env: { LOCAL_TTS_URL: "http://127.0.0.1:8001" }, fetchImpl: healthFetch });
+  assert.equal(tts.status().ready, true, "unknown until checked");
+  const status = await tts.refreshHealth();
+  assert.equal(status.configured, true);
+  assert.equal(status.ready, false);
+  assert.equal(status.providers[0].available, false);
+  await assert.rejects(tts.synthesize("Hello"), { statusCode: 503, message: /not available/ });
+  assert.equal(calls.local.length, 0, "a service known to be down is not called");
 });
 
 test("generates a phrase once when it is requested several times at the same moment", async () => {
