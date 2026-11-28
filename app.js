@@ -340,7 +340,7 @@ async function api(path, options = {}) {
 function applyEnglishLabels() {
   I18n.apply();
   document.title = "SAHAYA — VANI Companion";
-  elements.microphoneButton.textContent = t(sarvamListening ? "micStop" : "micStart");
+  document.querySelector("#microphoneLabel").textContent = t(sarvamListening ? "micStop" : "micStart");
   if (profile) {
     document.querySelector("#welcomeTitle").textContent = t("helloName", { name: profile.name });
     document.querySelector("#accountStatusText").textContent = t("signedInAs", { username: profile.username });
@@ -758,6 +758,20 @@ function createReminderElement(reminder) {
   return article;
 }
 
+// Home screen card: the next active reminder, in big text.
+function renderNextReminder(sorted) {
+  const next = sorted.find((reminder) => reminder.status === "active" && reminder.nextAt);
+  document.querySelector("#nextReminderLabel").textContent = t("nextReminder");
+  document.querySelector("#nextReminderTitle").textContent = next ? next.title : t("nextReminderNone");
+  let when = t("nextReminderAdd");
+  if (next) {
+    const sameDay = new Date(next.nextAt).toDateString() === new Date().toDateString();
+    when = sameDay ? t("todayAt", { time: formatClock(next.nextAt) }) : formatTime(next.nextAt);
+  }
+  document.querySelector("#nextReminderTime").textContent = when;
+  document.querySelector("#nextReminderCard").classList.toggle("is-empty", !next);
+}
+
 function renderReminders() {
   if (!profile) return;
   const open = reminders.filter((reminder) => ["active", "paused"].includes(reminder.status));
@@ -765,6 +779,7 @@ function renderReminders() {
     if (a.status !== b.status) return a.status === "active" ? -1 : 1;
     return (a.nextAt ?? Number.MAX_SAFE_INTEGER) - (b.nextAt ?? Number.MAX_SAFE_INTEGER);
   });
+  renderNextReminder(sorted);
   elements.reminderList.replaceChildren();
   if (!sorted.length) {
     const empty = document.createElement("p");

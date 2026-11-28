@@ -73,7 +73,8 @@
             </div>
 
             <div class="companion-card">
-              <button class="voice-orb" id="voiceOrb" type="button" aria-label="Talk to VANI">
+              <!-- The big "Talk to Vani" button below does the same thing; the orb is a visual cue you can also tap. -->
+              <button class="voice-orb" id="voiceOrb" type="button" aria-label="Talk to VANI" tabindex="-1">
                 <span class="orb-aura"></span>
                 <span class="orb-ring"></span>
                 <span class="orb-ring orb-ring-two"></span>
@@ -84,10 +85,33 @@
                 </span>
               </button>
 
+              <button class="microphone-button talk-button" id="microphoneButton" type="button">
+                <svg class="talk-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <rect x="9" y="2" width="6" height="12" rx="3" />
+                  <path d="M5 11a7 7 0 0 0 14 0" />
+                  <line x1="12" y1="18" x2="12" y2="22" />
+                </svg>
+                <span id="microphoneLabel">Talk to Vani</span>
+              </button>
               <p class="orb-status" id="orbStatus" role="status" aria-live="polite">Tap to start talking</p>
-              <button class="microphone-button" id="microphoneButton" type="button">Start talking</button>
               <p class="microphone-help" id="microphoneHelp">Allow microphone access when prompted.</p>
             </div>
+
+            <button type="button" class="next-reminder-card" id="nextReminderCard" data-view-link="reminders">
+              <span class="next-reminder-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <circle cx="12" cy="13" r="8" />
+                  <path d="M12 9v4l2.5 2.5" />
+                  <path d="M5 3 2 6" /><path d="m22 6-3-3" />
+                </svg>
+              </span>
+              <span class="next-reminder-copy">
+                <small id="nextReminderLabel">Next reminder</small>
+                <strong id="nextReminderTitle">No reminders yet</strong>
+                <span id="nextReminderTime">Tap to add one</span>
+              </span>
+              <span class="next-reminder-arrow" aria-hidden="true">›</span>
+            </button>
 
             <div class="quick-topics" aria-label="Quick help topics">
               <button type="button" class="topic-card" data-topic-prompt="How do I send a photo on WhatsApp?">
@@ -296,6 +320,7 @@
     <button class="sos-button" id="sosButton" type="button" aria-label="Emergency help: show family alert">
       <span class="sos-pulse" aria-hidden="true"></span>
       <span class="sos-text">SOS</span>
+      <span class="sos-label">Help</span>
     </button>
 
     <!-- WELCOME / AUTH DIALOG -->

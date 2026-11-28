@@ -123,7 +123,7 @@
     ["#snoozeDueReminder", "10 నిమిషాల తర్వాత గుర్తు చేయండి"],
     ["#dueSkip", "వదిలేయండి"],
     // SOS
-    ["#sosButton .sos-text", "SOS సహాయం"],
+    ["#sosButton .sos-label", "సహాయం"],
     ["#sosButton", "అత్యవసర సహాయం: కుటుంబానికి హెచ్చరిక చూపించండి", "aria-label"],
     ["#sosTitle", "కుటుంబ హెచ్చరిక"],
     ["#sosCallButton .sos-action-text", "కాల్ చేయండి"],
@@ -138,7 +138,11 @@
 
   // Text created by app.js. {name} placeholders are filled from params.
   const STRINGS = {
-    micStart: { en: "Start talking", te: "మాట్లాడటం ప్రారంభించండి" },
+    micStart: { en: "Talk to Vani", te: "వాణితో మాట్లాడండి" },
+    nextReminder: { en: "Next reminder", te: "తదుపరి రిమైండర్" },
+    nextReminderNone: { en: "No reminders yet", te: "ఇంకా రిమైండర్లు లేవు" },
+    nextReminderAdd: { en: "Tap here to add one", te: "జోడించడానికి ఇక్కడ నొక్కండి" },
+    todayAt: { en: "Today at {time}", te: "ఈరోజు {time}కి" },
     micStop: { en: "Listening (tap to stop)", te: "వింటున్నాను (ఆపడానికి నొక్కండి)" },
     orbIdle: { en: "Tap to start talking", te: "మాట్లాడటానికి నొక్కండి" },
     orbListening: { en: "Listening… speak now", te: "వింటున్నాను… మాట్లాడండి" },
