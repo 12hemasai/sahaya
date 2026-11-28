@@ -3,6 +3,7 @@
 const http = require("node:http");
 const fs = require("node:fs");
 const path = require("node:path");
+const zlib = require("node:zlib");
 const database = require("./database");
 const integrations = require("./integrations");
 const answers = require("./answers");
@@ -610,9 +611,17 @@ function serveStatic(request, response, pathname) {
   fs.stat(filePath, (error, stat) => {
     if (error || !stat.isFile()) return notFound();
     const contentType = MIME_TYPES[path.extname(filePath).toLowerCase()] || "application/octet-stream";
+    // Text files (HTML, JS, CSS, JSON) are sent gzip-compressed when the browser accepts it:
+    // about four times smaller, which matters on phones and over a tunnel.
+    const gzipped = /^(?:text\/|application\/(?:json|manifest\+json)|image\/svg)/.test(contentType)
+      && /\bgzip\b/.test(String(request.headers["accept-encoding"] || ""))
+      ? gzipCached(filePath, stat)
+      : null;
     response.writeHead(200, {
       "Content-Type": contentType,
-      "Content-Length": stat.size,
+      "Content-Length": gzipped ? gzipped.length : stat.size,
+      ...(gzipped ? { "Content-Encoding": "gzip" } : {}),
+      Vary: "Accept-Encoding",
       "X-Content-Type-Options": "nosniff",
       "Referrer-Policy": "strict-origin-when-cross-origin",
       "Permissions-Policy": "microphone=(self), camera=(), geolocation=()",
@@ -624,8 +633,23 @@ function serveStatic(request, response, pathname) {
       response.end();
       return;
     }
-    fs.createReadStream(filePath).pipe(response);
+    if (gzipped) response.end(gzipped);
+    else fs.createReadStream(filePath).pipe(response);
   });
+}
+
+// Compressed copies of the few public text files, rebuilt when a file changes.
+const gzipCache = new Map();
+function gzipCached(filePath, stat) {
+  const cached = gzipCache.get(filePath);
+  if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) return cached.data;
+  try {
+    const data = zlib.gzipSync(fs.readFileSync(filePath), { level: 9 });
+    gzipCache.set(filePath, { mtimeMs: stat.mtimeMs, size: stat.size, data });
+    return data;
+  } catch {
+    return null;
+  }
 }
 
 const server = http.createServer(async (request, response) => {

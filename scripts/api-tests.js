@@ -120,6 +120,9 @@ async function normalModeTests() {
       (r) => /id="appShell"\s+hidden/.test(r.text) || "app shell is not hidden by default");
     await check("Page CSP allows same-origin and blob: audio", fetch(base + "/").then((r) => ({ status: r.status, csp: r.headers.get("content-security-policy") })), 200,
       (r) => /media-src 'self' blob:/.test(r.csp) || r.csp);
+    await check("app.js is sent gzip-compressed and decompresses to the real file", fetch(base + "/app.js", { headers: { "Accept-Encoding": "gzip" } })
+      .then(async (r) => ({ status: r.status, encoding: r.headers.get("content-encoding"), body: await r.text() })), 200,
+      (r) => (r.encoding === "gzip" && r.body === fs.readFileSync(path.join(APP_DIR, "app.js"), "utf8")) || `encoding ${r.encoding}`);
     await check("GET /api/health → 200 even with no AI; says AI is not set up", anon.call("GET", "/api/health"), 200,
       (r) => (r.json?.status === "ok" && r.json.available === false && /not set up/i.test(r.json.message)) || JSON.stringify(r.json));
 
