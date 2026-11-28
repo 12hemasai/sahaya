@@ -21,7 +21,6 @@ USER tts
 # The model (several GB) is downloaded on first start and kept in this volume.
 ENV HF_HOME=/models PYTHONUNBUFFERED=1
 
-# Listens inside the container only. docker-compose.yml never publishes this port to the host, so only
-# the SAHAYA app container (on the same Compose network) can reach it. Without Docker, run it with
-# --host 127.0.0.1 so it stays private to this computer.
+# docker-compose.yml publishes this port on 127.0.0.1 only (this computer), never on the network.
+# Without Docker, run it with --host 127.0.0.1 so it stays private to this computer.
 CMD ["uvicorn", "app:app", "--host", "0.0.0.0", "--port", "8001", "--workers", "1"]

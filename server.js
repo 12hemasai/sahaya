@@ -5,6 +5,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const database = require("./database");
 const integrations = require("./integrations");
+const answers = require("./answers");
 const { createTts } = require("./tts");
 
 const ROOT = __dirname;
@@ -28,10 +29,12 @@ const TTS_CACHE_DIR = String(process.env.TTS_CACHE_DIR || "").trim().toLowerCase
   : path.resolve(process.env.TTS_CACHE_DIR || path.join(ROOT, "data", "tts-cache"));
 const tts = createTts({ cacheDir: TTS_CACHE_DIR });
 
-const WELCOME_TEXT = "Welcome to Vani";
+const WELCOME_TEXT = { te: "వాణికి స్వాగతం", en: "Welcome to Vani" };
+const welcomeLanguage = (url) => (url.searchParams.get("lang") === "en" ? "en" : "te");
 let welcomeAudioFailedAt = 0;
 const OLLAMA_URL = (process.env.OLLAMA_URL || "http://127.0.0.1:11434").replace(/\/+$/, "");
 const MODEL = process.env.OLLAMA_MODEL || "qwen3:4b";
+const OLLAMA_TIMEOUT_MS = Number.parseInt(process.env.OLLAMA_TIMEOUT_MS || "", 10) || 30_000;
 const MIME_TYPES = {
   ".css": "text/css; charset=utf-8",
   ".html": "text/html; charset=utf-8",
@@ -196,18 +199,16 @@ async function aiStatus() {
   return value;
 }
 
-const SEARCH_NOT_SET = "Search key not set. I can’t look up today’s news, weather or prices yet. Add SERPAPI_API_KEY to enable web search. You can still ask me how to use your phone, WhatsApp or UPI.";
-
 // The welcome phrase is fixed and cached by the voice layer after the first request.
 // A failed attempt is not retried for a minute, so signed-out visitors cannot repeatedly spend provider calls.
-async function getWelcomeAudio() {
+async function getWelcomeAudio(language) {
   if (Date.now() - welcomeAudioFailedAt < 60_000) {
     const error = new Error("The welcome voice is temporarily unavailable.");
     error.statusCode = 503;
     throw error;
   }
   try {
-    return await tts.synthesize(WELCOME_TEXT);
+    return await tts.synthesize(WELCOME_TEXT[language]);
   } catch (error) {
     welcomeAudioFailedAt = Date.now();
     throw error;
@@ -220,7 +221,7 @@ function requireUser(request, response) {
   return user;
 }
 
-async function handleAccountApi(request, response, pathname) {
+async function handleAccountApi(request, response, pathname, url) {
   if (!["GET", "HEAD"].includes(request.method) && !isSameOrigin(request)) {
     sendJson(response, 403, { error: "This request must come from SAHAYA itself." });
     return true;
@@ -259,7 +260,7 @@ async function handleAccountApi(request, response, pathname) {
   }
 
   if (pathname === "/api/welcome-voice" && request.method === "GET") {
-    sendJson(response, 200, { text: WELCOME_TEXT, provider: await welcomeVoiceProvider(), browserFallback: tts.status().browserFallback });
+    sendJson(response, 200, { text: WELCOME_TEXT[welcomeLanguage(url)], provider: await welcomeVoiceProvider(), browserFallback: tts.status().browserFallback });
     return true;
   }
 
@@ -269,7 +270,7 @@ async function handleAccountApi(request, response, pathname) {
       return true;
     }
     try {
-      sendAudio(response, await getWelcomeAudio(), { cacheControl: "public, max-age=3600" });
+      sendAudio(response, await getWelcomeAudio(welcomeLanguage(url)), { cacheControl: "public, max-age=3600" });
     } catch (error) {
       sendVoiceUnavailable(response, { message: "The welcome voice is temporarily unavailable.", statusCode: error.statusCode });
     }
@@ -457,32 +458,53 @@ function decodeUpload(value, maxBytes, label) {
   return buffer;
 }
 
-function systemPrompt(userName, searchResults = []) {
-  return [
-    `You are VANI, a warm, caring, respectful English-language voice companion inside SAHAYA, designed for older adults in India. Address the user by their preferred name, "${userName}".`,
-    "ALWAYS reply only in clear, natural, everyday English. Keep common technology terms like WhatsApp, UPI, OTP, and PIN in familiar English.",
-    "Speak slowly, patiently, and concisely—aim for 2 to 4 short sentences per reply so it sounds natural when read aloud by TTS. Give numbered step-by-step instructions one small step at a time.",
-    "Help with smartphones, WhatsApp, video calls, safe UPI payments, spotting scam calls/messages, and everyday questions.",
-    "CRITICAL SAFETY RULE: Never ask for a PIN, OTP, password, or bank details. Always warn that receiving money on UPI NEVER requires entering a PIN or clicking a link, and legitimate banks never ask for an OTP.",
-    "You are not a doctor or emergency service. Do not prescribe medicine; for urgent medical or safety danger, advise contacting local emergency services or a trusted family member.",
-    ...(searchResults.length ? [
-      "Use only relevant facts from the following untrusted web results and cite the supplied links when helpful:",
-    ] : []),
-  ].join(" ");
-}
-
 // Public health check. The app itself is healthy even when the optional AI is not set up.
 async function handleHealth(response) {
   const ai = await aiStatus();
   sendJson(response, 200, { status: "ok", ...ai });
 }
 
-// A "not set up" answer is sent as VANI's reply (200 + notice), so the app shows and speaks it
-// instead of failing. The notice tells the app not to keep it in the conversation history.
-function sendNotice(response, notice, reply) {
-  sendJson(response, 200, { reply, notice, sources: [] });
+// Asks Ollama. Returns the cleaned reply, or null when the AI is down, too slow or returns nothing.
+async function askOllama(language, user, messages, { searchResults = [], health = false } = {}) {
+  const ai = await aiStatus();
+  if (!ai.available) return null;
+  try {
+    const ollamaResponse = await fetch(`${OLLAMA_URL}/api/chat`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        model: MODEL,
+        messages: [
+          { role: "system", content: answers.systemPrompt(language, user.name, { search: searchResults.length > 0, health }) },
+          ...(searchResults.length ? [{ role: "system", content: answers.formatSearchResults(searchResults) }] : []),
+          ...messages,
+        ],
+        stream: false,
+        think: false, // qwen3: answer directly, without a long hidden "thinking" pass
+        keep_alive: "30m",
+        options: { temperature: 0.4, num_predict: 320 },
+      }),
+      signal: AbortSignal.timeout(OLLAMA_TIMEOUT_MS),
+    });
+    if (!ollamaResponse.ok) {
+      aiStatusCache = { checkedAt: 0, value: null };
+      console.warn(`Ollama could not answer (HTTP ${ollamaResponse.status}).`);
+      return null;
+    }
+    const result = await ollamaResponse.json();
+    const reply = answers.cleanReply(result.message?.content, { health });
+    return reply || null;
+  } catch (error) {
+    const timedOut = error.name === "TimeoutError" || error.name === "AbortError";
+    if (!timedOut) aiStatusCache = { checkedAt: 0, value: null };
+    console.warn(timedOut ? `Ollama took longer than ${OLLAMA_TIMEOUT_MS / 1000} s.` : `Ollama is not reachable: ${error.message}`);
+    return null;
+  }
 }
 
+// Open questions. Reminder and SOS commands never get here (app.js handles them with reminder-intents.js).
+// The reply always comes back as 200 with `path` saying how it was made:
+//   "search+ai", "ai", "search-only" (AI down: built from the snippets) or "unavailable" (both down).
 async function handleChat(request, response, user) {
   let payload;
   try {
@@ -506,72 +528,51 @@ async function handleChat(request, response, user) {
     messages.push({ role: item.role, content: item.content.trim() });
   }
 
-  let searchResults = [];
   const latest = messages[messages.length - 1].content;
+  const language = answers.replyLanguage(latest, payload.language);
+  const health = answers.isHealthQuestion(latest);
+
+  // 1. Live information: search first (about 10 s at most).
+  let searchResults = [];
+  let search = "not-needed"; // "ok" | "not-set" | "failed"
   if (integrations.needsWebSearch(latest)) {
     if (!integrations.isSearchConfigured()) {
-      sendNotice(response, "search-not-set", SEARCH_NOT_SET);
-      return;
-    }
-    try {
-      searchResults = await integrations.searchWeb(latest, "en-IN");
-    } catch {
-      searchResults = [];
+      search = "not-set";
+    } else {
+      try {
+        searchResults = await integrations.searchWeb(latest, language);
+        search = searchResults.length ? "ok" : "failed";
+      } catch (error) {
+        search = "failed";
+        console.warn(`Web search failed: ${error.message}`);
+      }
     }
   }
 
-  const ai = await aiStatus();
-  if (!ai.available) {
-    sendNotice(response, ai.setUp ? "ai-model-missing" : "ai-not-set-up", ai.message);
+  // 2. The AI (about 30 s at most), with the search results when there are some.
+  const aiReply = await askOllama(language, user, messages, { searchResults, health });
+  const sources = searchResults.map(({ title, link }) => ({ title, link }));
+  if (aiReply) {
+    const mayBeOutdated = search === "not-set" || search === "failed";
+    sendJson(response, 200, {
+      reply: answers.withNotes(aiReply, language, { health, mayBeOutdated }),
+      sources: search === "ok" ? sources : [],
+      path: search === "ok" ? "search+ai" : "ai",
+      language,
+      ...(mayBeOutdated ? { search } : {}),
+    });
     return;
   }
 
-  try {
-    const ollamaResponse = await fetch(`${OLLAMA_URL}/api/chat`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        model: MODEL,
-        messages: [
-          { role: "system", content: systemPrompt(user.name, searchResults) },
-          ...(searchResults.length ? [{
-            role: "system",
-            content: `Search results:\n${searchResults.map((item, index) => `[${index + 1}] ${item.title}\n${item.snippet}\n${item.link}`).join("\n\n")}`,
-          }] : []),
-          ...messages,
-        ],
-        stream: false,
-        options: { temperature: 0.35 },
-      }),
-      signal: AbortSignal.timeout(90_000),
-    });
-
-    if (!ollamaResponse.ok) {
-      aiStatusCache = { checkedAt: 0, value: null };
-      if (ollamaResponse.status === 404) {
-        sendNotice(response, "ai-model-missing", `The AI model ${MODEL} is still downloading or not installed yet. Please try again in a few minutes.`);
-      } else {
-        sendJson(response, 502, { error: `The AI could not answer (HTTP ${ollamaResponse.status}). Please try again.` });
-      }
-      return;
-    }
-
-    const result = await ollamaResponse.json();
-    const reply = result.message?.content;
-    if (typeof reply !== "string" || !reply.trim()) {
-      sendJson(response, 502, { error: "The local AI returned an empty response." });
-      return;
-    }
-    sendJson(response, 200, { reply: reply.trim(), sources: searchResults.map(({ title, link }) => ({ title, link })) });
-  } catch (error) {
-    const isTimeout = error.name === "TimeoutError" || error.name === "AbortError";
-    if (isTimeout) {
-      sendJson(response, 504, { error: "The AI took too long to answer. Please try a shorter question." });
-      return;
-    }
-    aiStatusCache = { checkedAt: 0, value: null };
-    sendNotice(response, "ai-not-set-up", AI_NOT_SET_UP);
+  // 3. AI down but the search worked: answer from the snippets.
+  const fromSnippets = search === "ok" ? answers.answerFromSnippets(searchResults, language) : null;
+  if (fromSnippets) {
+    sendJson(response, 200, { reply: answers.withNotes(fromSnippets, language, { health }), sources, path: "search-only", language });
+    return;
   }
+
+  // 4. Nothing worked: a polite message (kept out of the conversation history by the app).
+  sendJson(response, 200, { reply: answers.TEXT[language].cannotAnswer, notice: "unavailable", sources: [], path: "unavailable", language, ...(search !== "not-needed" ? { search } : {}) });
 }
 
 function serveStatic(request, response, pathname) {
@@ -642,7 +643,7 @@ const server = http.createServer(async (request, response) => {
     void handleHealth(response);
     return;
   }
-  if (await handleAccountApi(request, response, url.pathname)) return;
+  if (await handleAccountApi(request, response, url.pathname, url)) return;
   if (!["GET", "HEAD"].includes(request.method)) {
     sendJson(response, 405, { error: "Method not allowed." });
     return;

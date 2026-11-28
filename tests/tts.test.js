@@ -51,9 +51,11 @@ test("detects audio formats by their first bytes", () => {
 
 test("reports no server voice and refuses to synthesize when nothing is configured", async () => {
   const tts = createTts({ env: {}, fetchImpl: fakeFetch().fetchImpl });
-  assert.deepEqual(tts.status(), { configured: false, ready: false, providers: [], browserFallback: true, language: "en-IN" });
+  assert.deepEqual(tts.status(), { configured: false, ready: false, providers: [], browserFallback: false, languages: ["te-IN", "en-IN"] });
   await assert.rejects(tts.synthesize("Hello"), { statusCode: 503, message: /LOCAL_TTS_URL or SARVAM_API_KEY/ });
+  // The browser's voice is off unless it is switched on explicitly.
   assert.equal(createTts({ env: { SAHAYA_ALLOW_BROWSER_TTS: "false" } }).status().browserFallback, false);
+  assert.equal(createTts({ env: { SAHAYA_ALLOW_BROWSER_TTS: "true" } }).status().browserFallback, true);
 });
 
 test("uses the local voice service first and caches by text", async () => {

@@ -1,7 +1,8 @@
 "use strict";
 // End-to-end API test for SAHAYA: `npm run test:api`.
-// Starts its own servers on spare ports (4195-4199) with throwaway databases and voice caches,
-// exercises the /api endpoints over real HTTP, then stops the servers. Needs no keys or services.
+// Starts its own servers on spare ports (4193-4199) with throwaway databases and voice caches,
+// exercises the /api endpoints over real HTTP, then stops the servers. Needs no keys or services:
+// the voice service, Ollama and SerpAPI are replaced by small fakes on ports 8901-8903.
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
 const os = require("node:os");
@@ -17,7 +18,10 @@ function baseEnv(port, extra = {}) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "sahaya-api-"));
   // Every test server gets its own throwaway database and voice cache, never the project's data/ folder.
   const env = { ...process.env, PORT: String(port), HOST: "127.0.0.1", SAHAYA_DB_PATH: path.join(tmp, "test.sqlite"), TTS_CACHE_DIR: path.join(tmp, "tts-cache"), ...extra };
-  for (const key of ["SARVAM_API_KEY", "SERPAPI_API_KEY", "NODE_ENV", "LOCAL_TTS_URL", "TRUST_PROXY", "PUBLIC_ORIGIN"]) if (!(key in extra)) delete env[key];
+  for (const key of ["SARVAM_API_KEY", "SERPAPI_API_KEY", "SERPAPI_ENDPOINT", "NODE_ENV", "LOCAL_TTS_URL", "TRUST_PROXY", "PUBLIC_ORIGIN",
+    "SAHAYA_ALLOW_BROWSER_TTS", "OLLAMA_MODEL", "OLLAMA_TIMEOUT_MS", "SEARCH_TIMEOUT_MS", "LOCAL_TTS_VOICE"]) if (!(key in extra)) delete env[key];
+  // A real Ollama may be running on this computer: unless a test asks for one, point at a closed port.
+  if (!("OLLAMA_URL" in extra)) env.OLLAMA_URL = "http://127.0.0.1:4188";
   return { env, tmp };
 }
 
@@ -137,10 +141,12 @@ async function normalModeTests() {
     await check("POST without Origin header → 403", anon.call("POST", "/api/register", { username: "nobody1", password: "long enough pass", name: "X" }, { origin: false }), 403);
 
     // Public welcome voice
-    await check("GET /api/welcome-voice is public; no server voice → browser fallback", anon.call("GET", "/api/welcome-voice"), 200,
-      (r) => (r.json?.text === "Welcome to Vani" && r.json?.provider === "browser" && r.json?.browserFallback === true) || JSON.stringify(r.json));
-    await check("GET /api/welcome-voice/audio with no server voice → 503, fallback browser", anon.call("GET", "/api/welcome-voice/audio"), 503,
-      (r) => r.json?.fallback === "browser" || JSON.stringify(r.json));
+    await check("GET /api/welcome-voice is public; Telugu by default; no server voice, no browser voice", anon.call("GET", "/api/welcome-voice"), 200,
+      (r) => (r.json?.text === "వాణికి స్వాగతం" && r.json?.provider === "none" && r.json?.browserFallback === false) || JSON.stringify(r.json));
+    await check("GET /api/welcome-voice?lang=en → English text", anon.call("GET", "/api/welcome-voice?lang=en"), 200,
+      (r) => r.json?.text === "Welcome to Vani" || JSON.stringify(r.json));
+    await check("GET /api/welcome-voice/audio with no server voice → 503, no browser fallback", anon.call("GET", "/api/welcome-voice/audio"), 503,
+      (r) => r.json?.fallback === null || JSON.stringify(r.json));
 
     // Credential rules
     await check("Register username 'abc' (3 chars) → 400", anon.call("POST", "/api/register", { username: "abc", password: passA, name: "A" }), 400, (r) => /username/i.test(r.json?.error) || "wrong error");
@@ -202,16 +208,16 @@ async function normalModeTests() {
 
     // Providers that are not configured / not running
     await check("Chat with no messages → 400", a.call("POST", "/api/chat", { messages: [] }), 400);
-    await check("Chat with no AI → 200 notice \"AI chat is not set up\"", a.call("POST", "/api/chat", { messages: [{ role: "user", content: "Hello VANI" }] }), 200,
-      (r) => (r.json?.notice === "ai-not-set-up" && /AI chat is not set up/.test(r.json.reply)) || JSON.stringify(r.json));
-    await check("Current-information question with no key → 200 notice \"Search key not set\"", a.call("POST", "/api/chat", { messages: [{ role: "user", content: "What is today's weather in Vijayawada?" }] }), 200,
-      (r) => (r.json?.notice === "search-not-set" && /^Search key not set/.test(r.json.reply)) || JSON.stringify(r.json));
-    await check("Speech with no server voice → 503, fallback browser", a.call("POST", "/api/voice/speech", { text: "Hello" }), 503,
-      (r) => r.json?.fallback === "browser" || JSON.stringify(r.json));
+    await check("Chat with no AI and no search → 200 polite \"reminders and SOS\" message", a.call("POST", "/api/chat", { messages: [{ role: "user", content: "Hello VANI" }] }), 200,
+      (r) => (r.json?.notice === "unavailable" && r.json.path === "unavailable" && /SOS/.test(r.json.reply)) || JSON.stringify(r.json));
+    await check("Live-info question with no key and no AI → polite Telugu message, search not-set", a.call("POST", "/api/chat", { messages: [{ role: "user", content: "ఈరోజు వాతావరణం ఎలా ఉంది?" }] }), 200,
+      (r) => (r.json?.path === "unavailable" && r.json.search === "not-set" && r.json.language === "te" && /SOS/.test(r.json.reply)) || JSON.stringify(r.json));
+    await check("Speech with no server voice → 503, no browser fallback", a.call("POST", "/api/voice/speech", { text: "Hello" }), 503,
+      (r) => r.json?.fallback === null || JSON.stringify(r.json));
     await check("Integrations report AI not set up and search key not set", a.call("GET", "/api/integrations"), 200,
       (r) => (r.json?.ai?.setUp === false && r.json.search?.configured === false) || JSON.stringify({ ai: r.json?.ai, search: r.json?.search }));
-    await check("Integrations report no server voice, browser fallback on", a.call("GET", "/api/integrations"), 200,
-      (r) => (r.json?.textToSpeech?.configured === false && r.json.textToSpeech.browserFallback === true) || JSON.stringify(r.json?.textToSpeech));
+    await check("Integrations report no server voice, browser voice off by default", a.call("GET", "/api/integrations"), 200,
+      (r) => (r.json?.textToSpeech?.configured === false && r.json.textToSpeech.browserFallback === false) || JSON.stringify(r.json?.textToSpeech));
     await check("Transcribe without SARVAM_API_KEY → error", a.call("POST", "/api/voice/transcribe", { audioBase64: Buffer.from("x").toString("base64"), mimeType: "audio/webm" }), [400, 503]);
     await check("Unknown API endpoint → 404", a.call("GET", "/api/does-not-exist"), 404);
 
@@ -268,7 +274,7 @@ async function serverVoiceTests() {
     const user = new Client(server.base);
     for (let i = 0; i < 25 && !/Voice:/.test(server.log); i++) await new Promise((resolve) => setTimeout(resolve, 200));
     await check("Server log names the voice order", Promise.resolve({ status: 200 }), 200,
-      () => /Voice: Indic Parler-TTS \(self-hosted\) -> browser speech/.test(server.log) || server.log);
+      () => /Voice: Indic Parler-TTS \(self-hosted\)\r?\n/.test(server.log) || server.log);
     await check("GET /api/welcome-voice → provider server", anon.call("GET", "/api/welcome-voice"), 200, (r) => r.json?.provider === "server" || JSON.stringify(r.json));
     await check("GET /api/welcome-voice/audio (signed out) → 200 audio/mpeg from local", anon.call("GET", "/api/welcome-voice/audio"), 200,
       (r) => (r.type === "audio/mpeg" && r.headers.get("x-tts-provider") === "local" && r.bytes?.length === 203) || `${r.type} ${r.headers.get("x-tts-provider")}`);
@@ -301,11 +307,11 @@ async function serverVoiceTests() {
     await down.ready;
     const user = new Client(down.base);
     await user.call("POST", "/api/demo-login", {});
-    await check("Speech when the voice service is unreachable → 503, fallback browser", user.call("POST", "/api/voice/speech", { text: "Hello" }), 503,
-      (r) => r.json?.fallback === "browser" || JSON.stringify(r.json));
+    await check("Speech when the voice service is unreachable → 503, no browser fallback", user.call("POST", "/api/voice/speech", { text: "Hello" }), 503,
+      (r) => r.json?.fallback === null || JSON.stringify(r.json));
     await check("Welcome audio when the voice service is unreachable → 503", new Client(down.base).call("GET", "/api/welcome-voice/audio"), 503);
-    await check("Welcome voice falls back to the browser when the service is down", new Client(down.base).call("GET", "/api/welcome-voice"), 200,
-      (r) => r.json?.provider === "browser" || JSON.stringify(r.json));
+    await check("Welcome voice → none when the service is down (clips still play)", new Client(down.base).call("GET", "/api/welcome-voice"), 200,
+      (r) => r.json?.provider === "none" || JSON.stringify(r.json));
   } catch (error) {
     record("voice-down run", false, `${error.message}\n${down.log}`);
   } finally {
@@ -322,17 +328,17 @@ async function dockerDefaultsTests() {
     await check("Starts and logs what is not set up", Promise.resolve({ status: 200 }), 200,
       () => (/not reachable/.test(server.log) && /AI chat .*not set up/.test(server.log) && /search key not set/.test(server.log)) || server.log);
     await check("Welcome screen is served", new Client(server.base).call("GET", "/"), 200, (r) => /welcomeTitleAuth/.test(r.text) || "no welcome markup");
-    await check("Welcome voice → browser (voice profile not running)", new Client(server.base).call("GET", "/api/welcome-voice"), 200,
-      (r) => r.json?.provider === "browser" || JSON.stringify(r.json));
+    await check("Welcome voice → none (voice profile not running; the recorded clip plays)", new Client(server.base).call("GET", "/api/welcome-voice"), 200,
+      (r) => r.json?.provider === "none" || JSON.stringify(r.json));
     const user = new Client(server.base);
     await check("Register works", user.call("POST", "/api/register", { username: `dock-${Date.now().toString(36)}`, password: "Correct horse 123", name: "Docker" }), 201);
     const started = Date.now();
-    const speech = await check("Speech → 503 fallback browser, quickly", user.call("POST", "/api/voice/speech", { text: "Hello" }), 503,
-      (r) => (r.json?.fallback === "browser" && Date.now() - started < 5000) || `${Date.now() - started} ms ${JSON.stringify(r.json)}`);
-    await check("Chat → \"AI chat is not set up\" notice", user.call("POST", "/api/chat", { messages: [{ role: "user", content: "How do I make a video call?" }] }), 200,
-      (r) => r.json?.notice === "ai-not-set-up" || JSON.stringify(r.json));
-    await check("Search question → \"Search key not set\" notice", user.call("POST", "/api/chat", { messages: [{ role: "user", content: "What is the latest news today?" }] }), 200,
-      (r) => r.json?.notice === "search-not-set" || JSON.stringify(r.json));
+    const speech = await check("Speech → 503 quickly, no browser fallback", user.call("POST", "/api/voice/speech", { text: "Hello" }), 503,
+      (r) => (r.json?.fallback === null && Date.now() - started < 5000) || `${Date.now() - started} ms ${JSON.stringify(r.json)}`);
+    await check("Chat → polite \"reminders and SOS\" message", user.call("POST", "/api/chat", { messages: [{ role: "user", content: "How do I make a video call?" }] }), 200,
+      (r) => (r.json?.notice === "unavailable" && r.json.language === "en") || JSON.stringify(r.json));
+    await check("Search question → polite message, search not-set", user.call("POST", "/api/chat", { messages: [{ role: "user", content: "What is the latest news today?" }] }), 200,
+      (r) => (r.json?.path === "unavailable" && r.json.search === "not-set") || JSON.stringify(r.json));
     await check("Reminders work", user.call("POST", "/api/reminders", { title: "Take BP tablet", medicine: "BP tablet", frequency: "daily", scheduledAt: Date.now() + 3_600_000, timezone: "Asia/Kolkata" }), 201);
     await check("Server is still healthy after all of that", new Client(server.base).call("GET", "/api/health"), 200);
     void speech;
@@ -341,6 +347,146 @@ async function dockerDefaultsTests() {
 ${server.log}`);
   } finally {
     server.stop();
+  }
+}
+
+// Small HTTP fakes. `mode` can be changed between requests: "ok", "error" (HTTP 500) or "slow".
+function startFake(port, handle) {
+  const http = require("node:http");
+  const fake = { mode: "ok", calls: [] };
+  fake.server = http.createServer((req, res) => {
+    let body = "";
+    req.on("data", (d) => { body += d; });
+    req.on("end", () => {
+      const send = (status, payload) => {
+        if (res.writableEnded) return;
+        res.writeHead(status, { "Content-Type": "application/json" });
+        res.end(JSON.stringify(payload));
+      };
+      handle(fake, req, body, send);
+    });
+  });
+  fake.close = () => new Promise((resolve) => { fake.server.closeAllConnections?.(); fake.server.close(resolve); });
+  return new Promise((resolve) => fake.server.listen(port, "127.0.0.1", () => resolve(fake)));
+}
+
+// Ollama stand-in: /api/tags lists the model; /api/chat answers in the language the system prompt asks for.
+function startFakeOllama(port, model) {
+  return startFake(port, (fake, req, body, send) => {
+    if (req.method === "GET" && req.url === "/api/tags") return send(200, { models: [{ name: model, model }] });
+    if (req.method === "POST" && req.url === "/api/chat") {
+      const request = JSON.parse(body);
+      fake.calls.push(request);
+      if (fake.mode === "error") return send(500, { error: "model crashed" });
+      if (fake.mode === "slow") return setTimeout(() => send(200, { message: { content: "too late" } }), 3000);
+      const telugu = /Telugu script/.test(request.messages[0].content);
+      const usedSearch = request.messages.some((m) => m.role === "system" && m.content.startsWith("Web results:"));
+      const content = telugu
+        ? `<think>ఆలోచన</think>${usedSearch ? "వెబ్ ఫలితాల ప్రకారం సమాధానం." : "ఇది సాధారణ సమాధానం."} **రెండో వాక్యం.**`
+        : `${usedSearch ? "According to the web results, here is the answer." : "Here is a general answer."} Take 500 mg daily. Second sentence.`;
+      return send(200, { message: { role: "assistant", content } });
+    }
+    send(404, {});
+  });
+}
+
+// SerpAPI stand-in.
+function startFakeSearch(port) {
+  return startFake(port, (fake, req, body, send) => {
+    if (req.method !== "GET" || !req.url.startsWith("/search.json")) return send(404, {});
+    fake.calls.push(new URL(req.url, "http://x").searchParams);
+    if (fake.mode === "error") return send(500, { error: "search broke" });
+    if (fake.mode === "slow") return setTimeout(() => send(200, { organic_results: [] }), 3000);
+    send(200, { organic_results: [
+      { title: "Weather today", link: "https://weather.example/vijayawada", snippet: "Vijayawada is sunny today at 31 degrees. Light rain is possible in the evening." },
+      { title: "Forecast", link: "https://forecast.example/ap", snippet: "Coastal Andhra stays warm this week." },
+    ] });
+  });
+}
+
+async function chatFallbackTests() {
+  const MODEL = "qwen3:4b";
+  const ollama = await startFakeOllama(8902, MODEL);
+  const search = await startFakeSearch(8903);
+  const ask = (client, content, language = "te") => client.call("POST", "/api/chat", { language, messages: [{ role: "user", content }] });
+
+  section("Answers: Ollama + SerpAPI and every fallback (fakes)");
+  const server = startServer(4194, {
+    OLLAMA_URL: "http://127.0.0.1:8902", OLLAMA_MODEL: MODEL, OLLAMA_TIMEOUT_MS: "1500",
+    SERPAPI_API_KEY: "fake-test-key-123", SERPAPI_ENDPOINT: "http://127.0.0.1:8903/search.json", SEARCH_TIMEOUT_MS: "1000",
+  });
+  try {
+    await server.ready;
+    const user = new Client(server.base);
+    await user.call("POST", "/api/demo-login", {});
+
+    await check("General Telugu question → Ollama only, Telugu reply, thinking/markdown removed", ask(user, "వాట్సాప్‌లో ఫోటో ఎలా పంపాలి?"), 200,
+      (r) => (r.json?.path === "ai" && r.json.language === "te" && r.json.reply === "ఇది సాధారణ సమాధానం. రెండో వాక్యం." && search.calls.length === 0) || JSON.stringify(r.json));
+    await check("Telugu prompt asks for Telugu script and 2–4 short sentences", Promise.resolve({ status: 200 }), 200,
+      () => (/Telugu script/.test(ollama.calls.at(-1)?.messages[0].content) && /2 to 4 short/.test(ollama.calls.at(-1).messages[0].content) && ollama.calls.at(-1).think === false) || JSON.stringify(ollama.calls.at(-1)?.messages[0]));
+    await check("Health question → doctor line added, dose sentence removed", ask(user, "What is diabetes?", "en"), 200,
+      (r) => (r.json?.path === "ai" && /Please consult your doctor\.$/.test(r.json.reply) && !/500 mg/.test(r.json.reply)) || JSON.stringify(r.json));
+    await check("Telugu health question → \"దయచేసి మీ డాక్టర్‌ను సంప్రదించండి\"", ask(user, "షుగర్ వ్యాధి అంటే ఏమిటి?"), 200,
+      (r) => (/దయచేసి మీ డాక్టర్‌ను సంప్రదించండి\.$/.test(r.json?.reply)) || JSON.stringify(r.json));
+
+    const searchesBefore = search.calls.length;
+    await check("Live-info question → SerpAPI, then Ollama summarises, with sources", ask(user, "ఈరోజు విజయవాడ వాతావరణం ఎలా ఉంది?"), 200,
+      (r) => (r.json?.path === "search+ai" && r.json.reply.startsWith("వెబ్ ఫలితాల") && r.json.sources?.length === 2 && search.calls.length === searchesBefore + 1) || JSON.stringify(r.json));
+    await check("Telugu search asks SerpAPI for Telugu results (hl=te, gl=in)", Promise.resolve({ status: 200 }), 200,
+      () => (search.calls.at(-1)?.get("hl") === "te" && search.calls.at(-1).get("gl") === "in") || String(search.calls.at(-1)));
+
+    ollama.mode = "error";
+    await check("Ollama down + search OK → answer from the snippets, with sources", ask(user, "What is today's weather in Vijayawada?", "en"), 200,
+      (r) => (r.json?.path === "search-only" && /Vijayawada is sunny today/.test(r.json.reply) && r.json.sources?.length === 2) || JSON.stringify(r.json));
+    ollama.mode = "slow";
+    const slowStart = Date.now();
+    await check("Ollama too slow (timeout) + search OK → snippets, without waiting long", ask(user, "Gold price today", "en"), 200,
+      (r) => (r.json?.path === "search-only" && Date.now() - slowStart < 2800) || `${Date.now() - slowStart} ms ${JSON.stringify(r.json)}`);
+
+    ollama.mode = "ok";
+    search.mode = "error";
+    await check("Search failing + Ollama OK → Ollama only, with \"may not have today's information\"", ask(user, "ఈరోజు బంగారం ధర ఎంత?"), 200,
+      (r) => (r.json?.path === "ai" && r.json.search === "failed" && r.json.reply.endsWith("గమనిక: ఈ సమాధానంలో ఈరోజు తాజా సమాచారం ఉండకపోవచ్చు.") && r.json.sources.length === 0) || JSON.stringify(r.json));
+    search.mode = "slow";
+    const searchSlowStart = Date.now();
+    await check("Search too slow (timeout) → Ollama only, with the note", ask(user, "Latest news", "en"), 200,
+      (r) => (r.json?.path === "ai" && r.json.search === "failed" && /may not have today’s latest information\.$/.test(r.json.reply) && Date.now() - searchSlowStart < 2800) || `${Date.now() - searchSlowStart} ms ${JSON.stringify(r.json)}`);
+
+    search.mode = "error";
+    ollama.mode = "error";
+    await check("Both down → polite message offering reminders and SOS (Telugu)", ask(user, "ఈరోజు వార్తలు ఏమిటి?"), 200,
+      (r) => (r.json?.path === "unavailable" && r.json.notice === "unavailable" && /రిమైండర్లు/.test(r.json.reply) && /SOS/.test(r.json.reply)) || JSON.stringify(r.json));
+    await check("General question with Ollama down → polite message (English)", ask(user, "How do I make a video call?", "en"), 200,
+      (r) => (r.json?.path === "unavailable" && /reminders/.test(r.json.reply) && /SOS/.test(r.json.reply)) || JSON.stringify(r.json));
+    ollama.mode = "ok";
+    search.mode = "ok";
+    await check("Ollama back → answers again", ask(user, "Tell me a story", "en"), 200, (r) => r.json?.path === "ai" || JSON.stringify(r.json));
+  } catch (error) {
+    record("chat-fallback run", false, `${error.message}\n${server.log}`);
+  } finally {
+    server.stop();
+  }
+
+  section("Answers without a search key; browser voice switched on");
+  const noKey = startServer(4198, { OLLAMA_URL: "http://127.0.0.1:8902", OLLAMA_MODEL: MODEL, OLLAMA_TIMEOUT_MS: "1500", SAHAYA_ALLOW_BROWSER_TTS: "true",
+    SERPAPI_API_KEY: "PASTE_SERPAPI_KEY_HERE", SERPAPI_ENDPOINT: "http://127.0.0.1:8903/search.json" });
+  try {
+    await noKey.ready;
+    const user = new Client(noKey.base);
+    await user.call("POST", "/api/demo-login", {});
+    const searchesBefore = search.calls.length;
+    await check("SerpAPI unset + live question → Ollama only, with the note; SerpAPI never called", ask(user, "Will it rain tomorrow?", "en"), 200,
+      (r) => (r.json?.path === "ai" && r.json.search === "not-set" && /may not have today’s latest information\.$/.test(r.json.reply) && search.calls.length === searchesBefore) || JSON.stringify(r.json));
+    await check("Placeholder key PASTE_SERPAPI_KEY_HERE counts as not set", Promise.resolve({ status: 200 }), 200,
+      () => /Web search: search key not set/.test(noKey.log) || noKey.log);
+    await check("SAHAYA_ALLOW_BROWSER_TTS=true → browser fallback reported", user.call("POST", "/api/voice/speech", { text: "Hello" }), 503,
+      (r) => r.json?.fallback === "browser" || JSON.stringify(r.json));
+  } catch (error) {
+    record("no-search-key run", false, `${error.message}\n${noKey.log}`);
+  } finally {
+    noKey.stop();
+    await ollama.close();
+    await search.close();
   }
 }
 
@@ -374,6 +520,7 @@ async function productionTests() {
   await normalModeTests();
   await serverVoiceTests();
   await dockerDefaultsTests();
+  await chatFallbackTests();
   await productionTests();
 
   const rows = results.filter((r) => !r.section);

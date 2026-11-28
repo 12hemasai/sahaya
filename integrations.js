@@ -1,7 +1,9 @@
 "use strict";
 
 const SARVAM_API_BASE = "https://api.sarvam.ai";
-const SERPAPI_ENDPOINT = "https://serpapi.com/search.json";
+// SERPAPI_ENDPOINT is only changed by the API tests, which point it at a fake search server.
+const SERPAPI_ENDPOINT = process.env.SERPAPI_ENDPOINT || "https://serpapi.com/search.json";
+const SEARCH_TIMEOUT_MS = Number.parseInt(process.env.SEARCH_TIMEOUT_MS || "", 10) || 10_000;
 const ENGLISH_LOCALE = "en-IN";
 
 class IntegrationError extends Error {
@@ -60,7 +62,8 @@ function providerKeyError(provider, variable) {
   return new IntegrationError(`${provider} is not configured. Add ${variable} to .env and restart the server.`, 503);
 }
 
-async function searchWeb(query, _language = ENGLISH_LOCALE, fetchImpl = fetch) {
+// language: "te" (Telugu results first) or "en".
+async function searchWeb(query, language = "en", fetchImpl = fetch) {
   if (typeof query !== "string" || !query.trim() || query.trim().length > 500) {
     throw new IntegrationError("Search query must be 500 characters or fewer.", 400);
   }
@@ -73,12 +76,12 @@ async function searchWeb(query, _language = ENGLISH_LOCALE, fetchImpl = fetch) {
     engine: "google",
     q: query.trim(),
     gl: "in",
-    hl: "en",
+    hl: language === "te" ? "te" : "en",
     num: "5",
   });
   let response;
   try {
-    response = await fetchImpl(url, { signal: AbortSignal.timeout(15_000) });
+    response = await fetchImpl(url, { signal: AbortSignal.timeout(SEARCH_TIMEOUT_MS) });
   } catch (error) {
     throw new IntegrationError(error.name === "TimeoutError" ? "Search timed out." : "Could not connect to SerpAPI.");
   }
@@ -165,8 +168,36 @@ async function transcribeAudio(audio, mimeType, _language = ENGLISH_LOCALE, fetc
   return { transcript: payload.transcript, language: ENGLISH_LOCALE };
 }
 
+// ----- Does this question need live information (a web search)? -----
+// English, Telugu script and Telugu written in English letters ("ivala vatavaranam"). General
+// questions ("What is diabetes?", "వాట్సాప్‌లో ఫోటో ఎలా పంపాలి?") are answered by the AI alone.
+const LIVE_INFO_ENGLISH = new RegExp(String.raw`\b(?:${[
+  "today'?s?", "tonight", "tomorrow'?s?", "yesterday'?s?", "now", "right now", "currently", "current", "latest", "recent", "this week",
+  "news", "headlines?", "weather", "forecast", "temperature (?:in|at|today|outside|now)", "rain(?:s|ing|fall|y)?", "cyclone",
+  "prices?", "cost of", "rates? of", "gold", "silver", "petrol", "diesel", "lpg", "cylinder price",
+  "trains?", "buses", "bus", "flights?", "pnr", "holidays?",
+  "scores?", "cricket", "elections?", "sensex", "nifty", "stock market", "share price",
+  "near me", "nearby", "open now", "search for", "look up",
+].join("|")})\b`, "i");
+// Telugu words must start a word: "ధర" (price) must not match inside "ధరించాలా" (should I wear).
+const TELUGU_WORD_START = String.raw`(?<![ఀ-౿])`;
+const LIVE_INFO_TELUGU = new RegExp(`${TELUGU_WORD_START}(?:${[
+  "ఈరోజు", "ఈ రోజు", "ఇవాళ", "ఇవ్వాళ", "ఇప్పుడు", "ప్రస్తుతం", "రేపు", "నిన్న", "ఈ వారం",
+  "వార్త", "న్యూస్", "వాతావరణ", "వర్ష", "తుఫాను", "ఉష్ణోగ్రత",
+  "ధర(?:లు|ల|కు|కి)?(?![\\u0C00-\\u0C7F])", "రేటు", "బంగారం", "బంగారు", "వెండి", "పెట్రోల్", "డీజిల్", "గ్యాస్ సిలిండర్",
+  "రైలు", "రైళ్ల", "ట్రైన్", "బస్సు", "బస్సుల", "బస్ ", "ఫ్లైట్", "సెలవు",
+  "స్కోర్", "క్రికెట్", "ఎన్నిక", "దగ్గరలో", "దగ్గర్లో", "దగ్గరలోని", "సమీపంలో", "దగ్గర ఉన్న", "వెతుకు",
+].join("|")})`);
+const LIVE_INFO_TRANSLITERATED = new RegExp(String.raw`\b(?:${[
+  "ivala", "ivvala", "eeroju", "ee roju", "ippudu", "prasthutham", "repu", "ninna",
+  "vartalu", "varthalu", "vaartalu", "vaarthalu", "vatavaranam", "vaatavaranam", "varsham",
+  "dhara", "dharalu", "dhar", "bangaram", "bangaaram", "rail", "railu", "bassu", "selavu", "selavulu",
+  "daggaralo", "daggarlo", "dagarlo", "sameepamlo",
+].join("|")})\b`, "i");
+
 function needsWebSearch(message) {
-  return /\b(current|currently|latest|recent|today|news|weather|price|search for|look up)\b/i.test(message);
+  const text = String(message || "");
+  return LIVE_INFO_ENGLISH.test(text) || LIVE_INFO_TELUGU.test(text) || LIVE_INFO_TRANSLITERATED.test(text);
 }
 
 module.exports = {

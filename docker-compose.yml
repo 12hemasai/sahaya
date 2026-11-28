@@ -32,12 +32,16 @@ services:
     volumes:
       - sahaya-data:/app/data
 
-  # --profile voice: Indic Parler-TTS. Not published to the host; only the app can reach it.
-  # The first start downloads the model (several GB) and generation is slow on CPU (see DEPLOY.md).
+  # --profile voice: Indic Parler-TTS (the Lalitha voice). The first start downloads the model
+  # (several GB) and generation is slow on CPU (see DEPLOY.md). Published on 127.0.0.1 only, so
+  # "npm start" on this computer can use it too (LOCAL_TTS_URL=http://127.0.0.1:8001); other devices
+  # on the network cannot reach it.
   tts:
     build: ./tts-service
     profiles: ["voice"]
     restart: unless-stopped
+    ports:
+      - "127.0.0.1:8001:8001"
     environment:
       TTS_DEVICE: ${TTS_DEVICE:-}
       TTS_VOICE_DESCRIPTION: ${TTS_VOICE_DESCRIPTION:-}

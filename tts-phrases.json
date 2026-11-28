@@ -1,14 +1,36 @@
 {
-  "description": "Fixed phrases VANI speaks. Run `npm run audio:generate` to record them as MP3 files in public/audio/. The text must match what app.js speaks (case, spacing and apostrophe style are ignored).",
+  "description": "Fixed phrases VANI speaks, Telugu first, then English. Run `npm run audio:generate` to record them in the Lalitha voice as MP3 files in public/audio/. The text must match what app.js / i18n.js / server.js speak (case, spacing and apostrophe style are ignored). A reply is also matched sentence by sentence, so fixed sentences inside longer replies play from these clips too.",
   "phrases": [
+    { "id": "te-welcome-to-vani", "text": "వాణికి స్వాగతం" },
+    { "id": "te-greeting", "text": "నమస్తే! నేను వాణి. ఫోన్, వాట్సాప్ లేదా మరేదైనా అడగండి." },
+    { "id": "te-reminder-taken", "text": "సరే, తీసుకున్నట్లు గుర్తించాను." },
+    { "id": "te-reminder-skipped", "text": "సరే, ఈ రిమైండర్‌ను వదిలేశాను." },
+    { "id": "te-reminder-deleted", "text": "రిమైండర్ తొలగించబడింది." },
+    { "id": "te-no-reminders-to-cancel", "text": "తొలగించడానికి రిమైండర్లు లేవు." },
+    { "id": "te-no-upcoming-reminders", "text": "మీకు రాబోయే రిమైండర్లు లేవు." },
+    { "id": "te-several-reminders", "text": "చాలా రిమైండర్లు ఉన్నాయి. మీరు అనుకున్న దాన్ని జాబితాలో ఎంచుకోండి." },
+    { "id": "te-time-not-understood", "text": "సమయం అర్థం కాలేదు. దయచేసి కింద సరైన సమయాన్ని ఎంచుకోండి." },
+    { "id": "te-choose-reminder-time", "text": "ఏ సమయానికి గుర్తు చేయాలో కింద ఎంచుకోండి." },
+    { "id": "te-edit-need-time", "text": "ఏ సమయానికి మార్చాలి? కింద ఎంచుకోండి." },
+    { "id": "te-sos", "text": "సహాయం కోసం కుటుంబ హెచ్చరిక చూపిస్తున్నాను. ప్రమాదంలో ఉంటే 112కి కాల్ చేయండి." },
+    { "id": "te-consult-doctor", "text": "దయచేసి మీ డాక్టర్‌ను సంప్రదించండి." },
+    { "id": "te-may-be-outdated", "text": "గమనిక: ఈ సమాధానంలో ఈరోజు తాజా సమాచారం ఉండకపోవచ్చు." },
+    { "id": "te-cannot-answer", "text": "క్షమించండి, ఇప్పుడు ఈ ప్రశ్నకు సమాధానం చెప్పలేకపోతున్నాను. అయినా నేను మీకు రిమైండర్లు పెట్టగలను. అత్యవసరమైతే SOS బటన్ నొక్కండి." },
+
     { "id": "welcome-to-vani", "text": "Welcome to Vani" },
     { "id": "greeting", "text": "Hello! I’m VANI. Ask me about your phone, WhatsApp, or anything else." },
     { "id": "reminder-taken", "text": "All right, I’ve marked it as completed." },
     { "id": "reminder-skipped", "text": "All right, I’ve skipped this reminder." },
     { "id": "reminder-deleted", "text": "The reminder was deleted." },
     { "id": "no-reminders-to-cancel", "text": "There are no reminders to cancel." },
-    { "id": "several-reminders", "text": "You have several reminders. Choose the one you want to cancel from the list." },
+    { "id": "no-upcoming-reminders", "text": "You don’t have any upcoming reminders." },
+    { "id": "several-reminders", "text": "You have several reminders. Choose the one you mean from the list." },
     { "id": "time-not-understood", "text": "I couldn’t understand the time. Please choose the correct time below." },
-    { "id": "choose-reminder-time", "text": "Choose when you’d like to be reminded." }
+    { "id": "choose-reminder-time", "text": "Choose when you’d like to be reminded." },
+    { "id": "edit-need-time", "text": "What time should I move it to? Choose it below." },
+    { "id": "sos", "text": "Help is on the way. Showing your family alert now. If you are in danger, call 112." },
+    { "id": "consult-doctor", "text": "Please consult your doctor." },
+    { "id": "may-be-outdated", "text": "Note: this answer may not have today’s latest information." },
+    { "id": "cannot-answer", "text": "Sorry, I can’t answer that right now. I can still set reminders for you. In an emergency, press the SOS button." }
   ]
 }

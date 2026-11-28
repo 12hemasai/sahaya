@@ -144,6 +144,10 @@
     orbListening: { en: "Listening… speak now", te: "వింటున్నాను… మాట్లాడండి" },
     orbProcessing: { en: "VANI is thinking…", te: "వాణి ఆలోచిస్తోంది…" },
     orbSpeaking: { en: "VANI is speaking…", te: "వాణి మాట్లాడుతోంది…" },
+    orbVoiceLoading: { en: "VANI’s voice is loading… you can read the answer below", te: "వాణి గొంతు సిద్ధమవుతోంది… సమాధానం కింద చదవండి" },
+    thinking: { en: "Thinking…", te: "ఆలోచిస్తున్నాను…" },
+    voiceUnavailable: { en: "VANI’s voice is not set up on this server, so answers are shown as text.", te: "ఈ సర్వర్‌లో వాణి గొంతు ఇంకా సిద్ధం కాలేదు, అందుకే సమాధానాలు అక్షరాలుగా చూపిస్తున్నాను." },
+    chatFailed: { en: "Sorry, I couldn’t get an answer just now. Please try again.", te: "క్షమించండి, ఇప్పుడు సమాధానం రాలేదు. దయచేసి మళ్లీ ప్రయత్నించండి." },
     orbError: { en: "There is a microphone or voice issue", te: "మైక్రోఫోన్ లేదా వాయిస్‌లో సమస్య ఉంది" },
     helloName: { en: "Hello, {name}!", te: "నమస్తే, {name} గారు!" },
     signedInAs: { en: "Signed in as {username}", te: "{username}గా లాగిన్ అయ్యారు" },
@@ -227,8 +231,9 @@
     simpleOff: { en: "Simple mode is off.", te: "సులభ మోడ్ ఆఫ్." },
   };
 
-  let language = "en";
-  try { language = localStorage.getItem(STORAGE_KEY) === "te" ? "te" : "en"; } catch { /* storage unavailable */ }
+  // Telugu is the default; English only once someone has chosen it on this device.
+  let language = "te";
+  try { language = localStorage.getItem(STORAGE_KEY) === "en" ? "en" : "te"; } catch { /* storage unavailable */ }
 
   function t(key, params = {}, lang = language) {
     const entry = STRINGS[key];

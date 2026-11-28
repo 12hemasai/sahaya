@@ -5,8 +5,9 @@
 // Providers are tried in order, and the first one that succeeds is used:
 //   1. "local":  a self-hosted voice service (tts-service/, Indic Parler-TTS) at LOCAL_TTS_URL
 //   2. "sarvam": Sarvam Bulbul, when SARVAM_API_KEY is set
-// If no server provider is configured or all of them fail, callers get a 503 and the browser's
-// own speech is used as the last fallback (unless SAHAYA_ALLOW_BROWSER_TTS=false).
+// If no server provider is configured or all of them fail, callers get a 503. The browser's own
+// speech is used then only when SAHAYA_ALLOW_BROWSER_TTS=true (off by default: VANI always speaks
+// in the Lalitha voice, and shows the text with a "voice is loading" note when that voice is busy).
 //
 // Generated audio is cached by provider + voice + text, in memory and (optionally) on disk,
 // so repeated phrases are never generated twice.
@@ -30,8 +31,8 @@ class TtsError extends Error {
   }
 }
 
-function isFalsy(value) {
-  return /^(0|false|no|off)$/i.test(String(value ?? "").trim());
+function isTruthy(value) {
+  return /^(1|true|yes|on)$/i.test(String(value ?? "").trim());
 }
 
 function normalizeText(text) {
@@ -107,7 +108,7 @@ function createTts({
   memoryLimitBytes = 32 * 1024 * 1024,
 } = {}) {
   const providers = [createLocalProvider(env, fetchImpl), createSarvamProvider(env, fetchImpl)].filter((provider) => provider.configured);
-  const browserFallback = !isFalsy(env.SAHAYA_ALLOW_BROWSER_TTS);
+  const browserFallback = isTruthy(env.SAHAYA_ALLOW_BROWSER_TTS);
   const memory = new Map(); // key -> { audio, contentType }, oldest first
   const pending = new Map(); // key -> Promise, so concurrent requests for the same phrase generate once
   const health = new Map(); // provider id -> { ok, checkedAt }
@@ -226,7 +227,7 @@ function createTts({
         failures.push(`${provider.id}: ${error.message}`);
       }
     }
-    console.warn(`No server voice could speak; the browser voice will be used. ${failures.join(" | ")}`);
+    console.warn(`No server voice could speak. ${failures.join(" | ")}`);
     throw new TtsError("VANI's natural voice is not available right now.", 503);
   }
 
@@ -241,7 +242,7 @@ function createTts({
       ready: list.some((provider) => provider.available !== false),
       providers: list,
       browserFallback,
-      language: "en-IN",
+      languages: ["te-IN", "en-IN"],
     };
   }
 
