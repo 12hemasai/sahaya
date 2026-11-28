@@ -33,7 +33,9 @@ const WELCOME_TEXT = { te: "వాణికి స్వాగతం", en: "Welc
 const welcomeLanguage = (url) => (url.searchParams.get("lang") === "en" ? "en" : "te");
 let welcomeAudioFailedAt = 0;
 const OLLAMA_URL = (process.env.OLLAMA_URL || "http://127.0.0.1:11434").replace(/\/+$/, "");
-const MODEL = process.env.OLLAMA_MODEL || "qwen3:4b";
+// qwen3:4b-instruct answers directly. Plain "qwen3:4b" is now a thinking-only model that spends
+// 30+ seconds reasoning (in English) before it answers, so it is not used by default.
+const MODEL = process.env.OLLAMA_MODEL || "qwen3:4b-instruct";
 const OLLAMA_TIMEOUT_MS = Number.parseInt(process.env.OLLAMA_TIMEOUT_MS || "", 10) || 30_000;
 const MIME_TYPES = {
   ".css": "text/css; charset=utf-8",

@@ -405,7 +405,7 @@ function startFakeSearch(port) {
 }
 
 async function chatFallbackTests() {
-  const MODEL = "qwen3:4b";
+  const MODEL = "qwen3:4b-instruct";
   const ollama = await startFakeOllama(8902, MODEL);
   const search = await startFakeSearch(8903);
   const ask = (client, content, language = "te") => client.call("POST", "/api/chat", { language, messages: [{ role: "user", content }] });

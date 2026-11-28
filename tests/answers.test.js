@@ -77,6 +77,7 @@ test("cleanReply removes thinking, markdown, links and dose sentences", () => {
   const raw = "<think>hidden</think>**Diabetes** means high blood sugar [1]. Take 500 mg twice a day. Walk every day https://x.example.";
   assert.equal(answers.cleanReply(raw, { health: true }), "Diabetes means high blood sugar. Walk every day");
   assert.equal(answers.cleanReply("1. Open WhatsApp.\n2. Tap the chat."), "Open WhatsApp. Tap the chat.");
+  assert.equal(answers.cleanReply("Okay, the user asks... reasoning here.</think>\n\nవాట్సాప్ తెరవండి."), "వాట్సాప్ తెరవండి.");
   assert.equal(answers.cleanReply("A. B. C. D. E. F. G.").split(" ").length, 5);
 });
 

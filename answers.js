@@ -85,7 +85,11 @@ const DOSE = /\b\d+(?:\.\d+)?\s*(?:mg|mcg|ml|g|gm|grams?|units?|iu|tablets?|pill
 
 // Turns the model's text into something safe and pleasant to read aloud.
 function cleanReply(raw, { health = false, maxSentences = 5 } = {}) {
-  let text = String(raw || "")
+  let text = String(raw || "");
+  // Thinking models: keep only what comes after the last closing tag.
+  const thinkEnd = text.toLowerCase().lastIndexOf("</think>");
+  if (thinkEnd >= 0) text = text.slice(thinkEnd + "</think>".length);
+  text = text
     .replace(/<think>[\s\S]*?<\/think>/gi, "")
     .replace(/<\/?think>/gi, "")
     .replace(/\[(\d+)\]/g, "")
