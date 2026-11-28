@@ -14,6 +14,7 @@ const TEXT = {
     cannotAnswer: "క్షమించండి, ఇప్పుడు ఈ ప్రశ్నకు సమాధానం చెప్పలేకపోతున్నాను. అయినా నేను మీకు రిమైండర్లు పెట్టగలను. అత్యవసరమైతే SOS బటన్ నొక్కండి.",
     mayBeOutdated: "గమనిక: ఈ సమాధానంలో ఈరోజు తాజా సమాచారం ఉండకపోవచ్చు.",
     consultDoctor: "దయచేసి మీ డాక్టర్‌ను సంప్రదించండి.",
+    neverShareOtp: "గుర్తుంచుకోండి: OTP, PIN ఎవరికీ చెప్పకండి.",
     fromTheWeb: "ఇంటర్నెట్‌లో దొరికిన సమాచారం:",
     seeSources: "పూర్తి వివరాలకు కింది లింకులు చూడండి.",
   },
@@ -21,6 +22,7 @@ const TEXT = {
     cannotAnswer: "Sorry, I can’t answer that right now. I can still set reminders for you. In an emergency, press the SOS button.",
     mayBeOutdated: "Note: this answer may not have today’s latest information.",
     consultDoctor: "Please consult your doctor.",
+    neverShareOtp: "Remember: never share your OTP or PIN with anyone.",
     fromTheWeb: "Here is what I found on the internet:",
     seeSources: "See the links below for the full details.",
   },
@@ -100,15 +102,26 @@ function cleanReply(raw, { health = false, maxSentences = 5 } = {}) {
     .replace(/\s+([.,!?।])/g, "$1")
     .trim();
   let parts = sentences(text);
+  // A reply cut off by the length limit ends mid-sentence: drop that unfinished piece.
+  if (parts.length > 1 && !/[.!?।]$/.test(parts[parts.length - 1])) parts.pop();
   if (health) parts = parts.filter((part) => !DOSE.test(part)); // never read out a dose
   text = parts.slice(0, maxSentences).join(" ");
   return text;
 }
 
-function withNotes(reply, language, { health = false, mayBeOutdated = false } = {}) {
+const MONEY_SECRETS = /\b(?:otp|pin|password|passcode|cvv|bank details?|upi)\b|ఓటీపీ|ఓటిపి|పిన్|పాస్‌వర్డ్|పాస్వర్డ్|బ్యాంక్|యూపీఐ/i;
+
+// Questions about OTPs, PINs, passwords or bank details always end with the same fixed safety line,
+// whatever the model said (small models can phrase this badly, especially in Telugu).
+function isMoneySecretQuestion(message) {
+  return MONEY_SECRETS.test(String(message || ""));
+}
+
+function withNotes(reply, language, { health = false, mayBeOutdated = false, moneySecret = false } = {}) {
   const words = TEXT[language];
   const parts = [reply];
   if (health && !reply.includes(words.consultDoctor.replace(/\.$/, ""))) parts.push(words.consultDoctor);
+  if (moneySecret) parts.push(words.neverShareOtp);
   if (mayBeOutdated) parts.push(words.mayBeOutdated);
   return parts.join(" ");
 }
@@ -130,6 +143,7 @@ module.exports = {
   cleanReply,
   formatSearchResults,
   isHealthQuestion,
+  isMoneySecretQuestion,
   replyLanguage,
   sentences,
   systemPrompt,

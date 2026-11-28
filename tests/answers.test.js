@@ -75,10 +75,18 @@ test("health questions are recognised in both languages", () => {
 
 test("cleanReply removes thinking, markdown, links and dose sentences", () => {
   const raw = "<think>hidden</think>**Diabetes** means high blood sugar [1]. Take 500 mg twice a day. Walk every day https://x.example.";
-  assert.equal(answers.cleanReply(raw, { health: true }), "Diabetes means high blood sugar. Walk every day");
+  assert.equal(answers.cleanReply(raw, { health: true }), "Diabetes means high blood sugar.");
   assert.equal(answers.cleanReply("1. Open WhatsApp.\n2. Tap the chat."), "Open WhatsApp. Tap the chat.");
   assert.equal(answers.cleanReply("Okay, the user asks... reasoning here.</think>\n\nవాట్సాప్ తెరవండి."), "వాట్సాప్ తెరవండి.");
   assert.equal(answers.cleanReply("A. B. C. D. E. F. G.").split(" ").length, 5);
+});
+
+test("OTP / PIN questions always get the fixed safety line; cut-off sentences are dropped", () => {
+  for (const q of ["Can I tell my OTP to anyone?", "ఫోన్‌లో OTP ఎవరికైనా చెప్పవచ్చా?", "UPI పిన్ మర్చిపోయాను", "bank details adigaru"]) assert.equal(answers.isMoneySecretQuestion(q), true, q);
+  for (const q of ["What is diabetes?", "వాట్సాప్‌లో ఫోటో ఎలా పంపాలి?", "spinach recipe"]) assert.equal(answers.isMoneySecretQuestion(q), false, q);
+  assert.equal(answers.withNotes("జవాబు.", "te", { moneySecret: true }), "జవాబు. గుర్తుంచుకోండి: OTP, PIN ఎవరికీ చెప్పకండి.");
+  assert.equal(answers.cleanReply("మొదటి వాక్యం. రెండో వాక్యం సగం"), "మొదటి వాక్యం.");
+  assert.equal(answers.cleanReply("Only one unfinished"), "Only one unfinished");
 });
 
 test("withNotes adds the doctor line once, and the 'may be outdated' note", () => {

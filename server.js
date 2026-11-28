@@ -485,7 +485,9 @@ async function askOllama(language, user, messages, { searchResults = [], health 
         stream: false,
         think: false, // qwen3: answer directly, without a long hidden "thinking" pass
         keep_alive: "30m",
-        options: { temperature: 0.4, num_predict: 320 },
+        // About 11 words-pieces a second on this kind of CPU, and Telugu needs about 5 times more
+        // pieces than English for the same answer, so each language gets a limit that fits 30 s.
+        options: { temperature: 0.4, num_predict: language === "te" ? 240 : 160 },
       }),
       signal: AbortSignal.timeout(OLLAMA_TIMEOUT_MS),
     });
@@ -534,6 +536,7 @@ async function handleChat(request, response, user) {
   const latest = messages[messages.length - 1].content;
   const language = answers.replyLanguage(latest, payload.language);
   const health = answers.isHealthQuestion(latest);
+  const moneySecret = answers.isMoneySecretQuestion(latest);
 
   // 1. Live information: search first (about 10 s at most).
   let searchResults = [];
@@ -558,7 +561,7 @@ async function handleChat(request, response, user) {
   if (aiReply) {
     const mayBeOutdated = search === "not-set" || search === "failed";
     sendJson(response, 200, {
-      reply: answers.withNotes(aiReply, language, { health, mayBeOutdated }),
+      reply: answers.withNotes(aiReply, language, { health, mayBeOutdated, moneySecret }),
       sources: search === "ok" ? sources : [],
       path: search === "ok" ? "search+ai" : "ai",
       language,
@@ -570,7 +573,7 @@ async function handleChat(request, response, user) {
   // 3. AI down but the search worked: answer from the snippets.
   const fromSnippets = search === "ok" ? answers.answerFromSnippets(searchResults, language) : null;
   if (fromSnippets) {
-    sendJson(response, 200, { reply: answers.withNotes(fromSnippets, language, { health }), sources, path: "search-only", language });
+    sendJson(response, 200, { reply: answers.withNotes(fromSnippets, language, { health, moneySecret }), sources, path: "search-only", language });
     return;
   }
 

@@ -15,8 +15,8 @@
     { "id": "te-sos", "text": "సహాయం కోసం కుటుంబ హెచ్చరిక చూపిస్తున్నాను. ప్రమాదంలో ఉంటే 112కి కాల్ చేయండి." },
     { "id": "te-consult-doctor", "text": "దయచేసి మీ డాక్టర్‌ను సంప్రదించండి." },
     { "id": "te-may-be-outdated", "text": "గమనిక: ఈ సమాధానంలో ఈరోజు తాజా సమాచారం ఉండకపోవచ్చు." },
+    { "id": "te-never-share-otp", "text": "గుర్తుంచుకోండి: OTP, PIN ఎవరికీ చెప్పకండి." },
     { "id": "te-cannot-answer", "text": "క్షమించండి, ఇప్పుడు ఈ ప్రశ్నకు సమాధానం చెప్పలేకపోతున్నాను. అయినా నేను మీకు రిమైండర్లు పెట్టగలను. అత్యవసరమైతే SOS బటన్ నొక్కండి." },
-
     { "id": "welcome-to-vani", "text": "Welcome to Vani" },
     { "id": "greeting", "text": "Hello! I’m VANI. Ask me about your phone, WhatsApp, or anything else." },
     { "id": "reminder-taken", "text": "All right, I’ve marked it as completed." },
@@ -31,6 +31,7 @@
     { "id": "sos", "text": "Help is on the way. Showing your family alert now. If you are in danger, call 112." },
     { "id": "consult-doctor", "text": "Please consult your doctor." },
     { "id": "may-be-outdated", "text": "Note: this answer may not have today’s latest information." },
+    { "id": "never-share-otp", "text": "Remember: never share your OTP or PIN with anyone." },
     { "id": "cannot-answer", "text": "Sorry, I can’t answer that right now. I can still set reminders for you. In an emergency, press the SOS button." }
   ]
 }
