@@ -36,7 +36,8 @@ test("reports provider configuration without exposing credentials", () => {
 });
 
 test("treats blank or placeholder keys copied from .env.example as not set", () => {
-  for (const value of ["", "  ", "your-sarvam-key-here", "your_key", "<key>", "changeme", "xxxx"]) {
+  for (const value of ["", "  ", "your-sarvam-key-here", "your_key", "<key>", "changeme", "xxxx",
+    "PASTE_SERPAPI_KEY_HERE", "PASTE_HF_TOKEN_HERE", "paste-your-key"]) {
     assert.equal(integrations.isRealKey(value), false, JSON.stringify(value));
   }
   assert.equal(integrations.isRealKey("sk_live_1234567890"), true);
@@ -45,6 +46,8 @@ test("treats blank or placeholder keys copied from .env.example as not set", () 
   const status = integrations.getIntegrationStatus();
   assert.equal(status.speechToText.configured, false);
   assert.equal(status.search.configured, false);
+  process.env.SERPAPI_API_KEY = "PASTE_SERPAPI_KEY_HERE";
+  assert.equal(integrations.getIntegrationStatus().search.configured, false);
 });
 
 test("fails explicitly when SerpAPI credentials are absent", async () => {

@@ -17,7 +17,7 @@ const path = require("node:path");
 const integrations = require("./integrations");
 
 const MAX_TEXT_LENGTH = 2500;
-const DEFAULT_LOCAL_VOICE = "Mary speaks slowly and warmly in a calm, clear voice. The recording is very clear with no background noise.";
+const DEFAULT_LOCAL_VOICE = "Lalitha speaks in a sweet, warm and gentle voice at a slow, calm pace. The recording is very clear and close-sounding, with no background noise.";
 const EXTENSIONS = { "audio/mpeg": "mp3", "audio/wav": "wav", "audio/ogg": "ogg" };
 const HEALTH_CACHE_MS = 15_000; // how long a /health result is reused
 const HEALTH_RETRY_MS = 30_000; // how long a provider that is down is skipped

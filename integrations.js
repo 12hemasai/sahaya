@@ -13,10 +13,11 @@ class IntegrationError extends Error {
 }
 
 // A key counts as set only if it is not blank and not an obvious placeholder copied from .env.example
-// ("your-key-here", "<key>", "changeme"), so a copied example file never breaks the zero-key setup.
+// ("your-key-here", "PASTE_SERPAPI_KEY_HERE", "<key>", "changeme"), so a copied example file never
+// breaks the zero-key setup. Keep in step with is_real_key() in tts-service/app.py.
 function isRealKey(value) {
   const key = String(value ?? "").trim();
-  return Boolean(key) && !/^your[-_]|[-_]here$|^<.*>$|^(?:changeme|placeholder|xxx+)$/i.test(key);
+  return Boolean(key) && !/^(?:your|paste)[-_]|[-_]here$|^<.*>$|^(?:changeme|placeholder|xxx+)$/i.test(key);
 }
 
 function isSarvamConfigured() {

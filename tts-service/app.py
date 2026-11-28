@@ -11,6 +11,7 @@ Environment:
   TTS_DEVICE             "cpu", "cuda:0", ... (default: cuda:0 when a GPU is available, else cpu)
   TTS_VOICE_DESCRIPTION  default voice description when a request does not send one
   TTS_MAX_CHARS          longest text accepted (default 1200)
+  HF_TOKEN               Hugging Face token, only if the download needs one (placeholders are ignored)
 """
 
 import io
@@ -19,6 +20,21 @@ import re
 import shutil
 import subprocess
 import threading
+
+
+def is_real_key(value):
+    """Same rule as isRealKey() in integrations.js: blank or example placeholders do not count."""
+    key = (value or "").strip()
+    return bool(key) and not re.search(
+        r"^(?:your|paste)[-_]|[-_]here$|^<.*>$|^(?:changeme|placeholder|xxx+)$", key, re.IGNORECASE
+    )
+
+
+# A placeholder such as PASTE_HF_TOKEN_HERE would be sent to Hugging Face as a token and make even the
+# public model download fail, so drop it before huggingface_hub / transformers read the environment.
+for _name in ("HF_TOKEN", "HUGGING_FACE_HUB_TOKEN"):
+    if _name in os.environ and not is_real_key(os.environ[_name]):
+        del os.environ[_name]
 
 import numpy as np
 import soundfile as sf
@@ -33,7 +49,8 @@ from transformers import AutoTokenizer
 MODEL_ID = os.environ.get("TTS_MODEL_ID") or "ai4bharat/indic-parler-tts"
 DEVICE = os.environ.get("TTS_DEVICE") or ("cuda:0" if torch.cuda.is_available() else "cpu")
 DEFAULT_DESCRIPTION = os.environ.get("TTS_VOICE_DESCRIPTION") or (
-    "Mary speaks slowly and warmly in a calm, clear voice. The recording is very clear with no background noise."
+    "Lalitha speaks in a sweet, warm and gentle voice at a slow, calm pace. "
+    "The recording is very clear and close-sounding, with no background noise."
 )
 MAX_CHARS = int(os.environ.get("TTS_MAX_CHARS") or "1200")
 CHUNK_CHARS = 220  # Parler-TTS sounds best on sentence-sized pieces
