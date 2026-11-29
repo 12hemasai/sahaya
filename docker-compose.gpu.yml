@@ -5,7 +5,7 @@ services:
     build:
       context: ./tts-service
       args:
-        TORCH_INDEX_URL: https://download.pytorch.org/whl/cu121
+        TORCH_INDEX_URL: https://download.pytorch.org/whl/cu126
     environment:
       TTS_DEVICE: cuda:0
     deploy:

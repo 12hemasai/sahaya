@@ -3,4 +3,6 @@ fastapi>=0.110,<1
 uvicorn>=0.29,<1
 numpy>=1.26,<3
 soundfile>=0.12,<1
+# Newer sentencepiece needs a newer protobuf than parler_tts allows, and the service then fails to start.
+sentencepiece==0.2.0
 parler_tts @ git+https://github.com/huggingface/parler-tts.git

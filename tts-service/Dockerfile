@@ -11,15 +11,20 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
-RUN pip install --no-cache-dir torch --index-url "${TORCH_INDEX_URL}"
+# torch and torchaudio must come from the same build: torchaudio's last release is 2.11.x, and a
+# newer torch makes torchaudio (needed by parler-tts's audio codec) fail with "Could not load
+# this library: _torchaudio.so". Both are pinned here, from the CPU (or CUDA) index.
+RUN pip install --no-cache-dir "torch==2.11.0" "torchaudio==2.11.1" --index-url "${TORCH_INDEX_URL}"
 COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+# The pip cache and retries let a dropped connection resume instead of starting over.
+RUN --mount=type=cache,target=/root/.cache/pip pip install --retries 20 --timeout 120 -r requirements.txt
 COPY app.py .
 
 RUN useradd --create-home tts && mkdir -p /models && chown tts:tts /models
 USER tts
 # The model (several GB) is downloaded on first start and kept in this volume.
-ENV HF_HOME=/models PYTHONUNBUFFERED=1
+# Hugging Face Xet transfers restart from zero after a dropped connection; plain downloads resume.
+ENV HF_HOME=/models HF_HUB_DISABLE_XET=1 PYTHONUNBUFFERED=1
 
 # docker-compose.yml publishes this port on 127.0.0.1 only (this computer), never on the network.
 # Without Docker, run it with --host 127.0.0.1 so it stays private to this computer.

@@ -112,6 +112,8 @@ Blank values and obvious placeholders (`your-…-here`, `PASTE_…_HERE`) count 
 
 Generated speech is cached by text and voice, so a phrase is generated only once.
 
+**Measured on a 16 GB laptop without an NVIDIA GPU:** "వాణికి స్వాగతం" took 17–20 s to generate and a 94-character Telugu sentence 77–80 s. Recorded clips and repeated sentences play at once. A sentence that takes longer than `LOCAL_TTS_TIMEOUT_MS` (60 s) is shown as text, so raise it to `180000` on a slow CPU.
+
 ## Privacy
 
 - Reminders, history, trusted contact and SOS alerts are stored in SQLite and visible only to the signed-in account. Deleting the account deletes them.
