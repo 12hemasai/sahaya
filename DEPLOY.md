@@ -12,9 +12,9 @@ Open <http://localhost:4173>, or `http://<this computer's IP>:4173` from another
 
 | Profile | Starts | Without it |
 |---|---|---|
-| *(none)* | The SAHAYA app | Everything core works: sign-in, reminders, alerts, SOS, voice through the browser |
-| `voice` | `tts`: Indic Parler-TTS, a natural voice that sounds the same on every device | VANI uses the device's own voice. Profile → Services says "Not set up" |
-| `ai` | `ollama` plus a one-time model download (`OLLAMA_MODEL`, default `qwen3:1.7b`) | Open questions get "AI chat is not set up" |
+| *(none)* | The SAHAYA app | Everything core works: sign-in, reminders, alerts, SOS, and the recorded Lalitha clips |
+| `voice` | `tts`: Indic Parler-TTS, the Lalitha voice (needs `HF_TOKEN`, see README) | Fixed phrases play from clips; other replies are shown as text |
+| `ai` | `ollama` plus a one-time model download (`OLLAMA_MODEL`, default `qwen3:1.7b`) | Open questions get a polite message offering reminders and SOS |
 
 ```sh
 docker compose --profile voice up
@@ -22,16 +22,16 @@ docker compose --profile ai up
 docker compose --profile voice --profile ai up
 ```
 
-Neither service is published to the host. Only the app container can reach them. The first `voice` start downloads several GB of model files, and the first `ai` start downloads the chat model. The app stays usable while they download.
+Ollama is not published to the host. The voice service is published on 127.0.0.1:8001 only, so `npm start` on the same computer can use it. The first `voice` start downloads several GB of model files, and the first `ai` start downloads the chat model. The app stays usable while they download.
 
-Without `SERPAPI_API_KEY`, questions about current events get "Search key not set". Everything else still works.
+Without `SERPAPI_API_KEY`, the AI answers questions about current events alone, without inventing today's data, and adds a note.
 
 ## How VANI's voice is chosen
 
 1. A pre-recorded clip in `public/audio/` (fixed phrases; record them with `npm run audio:generate` once a server voice works).
 2. The `voice` profile (`LOCAL_TTS_URL`). It's skipped automatically when not running.
 3. Sarvam, if `SARVAM_API_KEY` is set.
-4. The browser's own voice, which is on by default. Set `SAHAYA_ALLOW_BROWSER_TTS=false` to turn it off.
+4. The browser's own voice, which is off by default. Set `SAHAYA_ALLOW_BROWSER_TTS=true` to turn it on.
 
 Generated speech is cached by text and voice in the data volume, so a phrase is generated only once.
 
@@ -41,7 +41,7 @@ Indic Parler-TTS is large (about 0.9 billion parameters).
 
 - **On CPU** (the default), a short sentence can take several seconds and a long reply much longer. Fixed phrases are pre-recorded and everything generated is cached, so it's only slow the first time.
 - **On an NVIDIA GPU** it's usually around a second per sentence: `docker compose -f docker-compose.yml -f docker-compose.gpu.yml --profile voice up --build`. This needs the NVIDIA Container Toolkit.
-- **If the voice service is slow or down**, SAHAYA falls back to Sarvam or the browser voice after `LOCAL_TTS_TIMEOUT_MS` (60 s by default).
+- **If the voice service is slow or down**, SAHAYA falls back to Sarvam (when configured) or shows the reply as text after `LOCAL_TTS_TIMEOUT_MS` (60 s by default).
 
 ## HTTPS: needed for phones and for the internet
 

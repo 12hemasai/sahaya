@@ -1,6 +1,6 @@
 # SAHAYA
 
-SAHAYA is a voice companion for older adults in India. Its assistant, **VANI**, helps with medicine reminders, everyday phone questions and emergencies. It works in **English and Telugu**, including mixed Telugu-English speech such as "8 ki BP tablet gurthu cheyyi".
+SAHAYA is a voice companion for older adults in India. Its assistant, **VANI**, helps with medicine reminders, everyday phone questions and emergencies. It opens in **Telugu**, with an English switch, including mixed Telugu-English speech such as "8 ki BP tablet gurthu cheyyi".
 
 ## Run in one command
 
@@ -19,7 +19,7 @@ No `.env` file and no API keys are needed. Your data (the SQLite database) is ke
 The heavy services are **not started by default**:
 
 ```sh
-docker compose --profile voice up              # + natural voice: Indic Parler-TTS (several GB download)
+docker compose --profile voice up              # + Lalitha voice for every reply: Indic Parler-TTS (several GB, needs HF_TOKEN)
 docker compose --profile ai up                 # + AI chat: Ollama, downloads qwen3:1.7b once
 docker compose --profile voice --profile ai up # both
 ```
@@ -28,16 +28,18 @@ Without them, nothing breaks:
 
 | Feature | Without the optional part |
 |---|---|
-| VANI's voice | The device's own voice (browser speech), on by default |
-| Natural server voice (`voice` profile) | Profile → Services shows "Not set up. Using this device's voice." |
-| Open questions (`ai` profile) | VANI replies "AI chat is not set up." |
-| Current events (`SERPAPI_API_KEY`) | VANI replies "Search key not set." |
+| Fixed phrases | Recorded Lalitha clips in `public/audio/` play, with no services or keys |
+| Other replies (`voice` profile) | Shown as text. The browser's own voice is off unless `SAHAYA_ALLOW_BROWSER_TTS=true` |
+| Open questions (`ai` profile) | A polite message that offers reminders and SOS |
+| Current events (`SERPAPI_API_KEY`) | The AI answers alone, says it cannot check today's information, and adds a note |
+
+The voice model [ai4bharat/indic-parler-tts](https://huggingface.co/ai4bharat/indic-parler-tts) is gated: accept its terms on Hugging Face, then put a read token in `.env` as `HF_TOKEN`.
 
 See [DEPLOY.md](DEPLOY.md) for HTTPS, public hosting and CPU vs GPU for the voice model.
 
 ### Without Docker
 
-Install Node.js 24.9 or newer, then run `npm start` and open <http://127.0.0.1:4173>. There are no npm dependencies.
+Install Node.js 24.9 or newer, then run `npm start` and open <http://127.0.0.1:4173>. There are no npm dependencies. For AI answers, install [Ollama](https://ollama.com) and run `ollama pull qwen3:4b-instruct` (not `qwen3:4b`, which is a slow thinking-only model). For the Lalitha voice, run `docker compose --profile voice up -d tts` and set `LOCAL_TTS_URL=http://127.0.0.1:8001`.
 
 ## What works with zero keys
 
@@ -45,7 +47,7 @@ Install Node.js 24.9 or newer, then run `npm start` and open <http://127.0.0.1:4
 - **Reminders by voice or by tapping.** Add, edit, snooze, mark taken and delete. VANI reads each result back aloud. Voice-added reminders open a review dialog first, so nothing is saved until you confirm.
 - **Reminder alerts.** A chime, an alert window, VANI speaking, and a browser notification if allowed. They fire while the app is open in a browser tab.
 - **Trusted contact and SOS.** Press the red **SOS** button, or say "help", "SOS" or "sahayam", to open an in-app family alert. It has Call (to the contact's phone), Send message (share sheet, SMS or copy), "call 112", and "I'm OK". Each alert is recorded and listed on Family Safety. SAHAYA does not send anything automatically.
-- **English / తెలుగు switch** for the interface and VANI's replies. Replies are spoken in Telugu when the device has a Telugu voice; otherwise in English.
+- **English / తెలుగు switch** for the interface and VANI's replies. Telugu is the default, and replies are spoken in the chosen language in the Lalitha voice.
 - **Simple mode** (the **Aa** button): large text, big buttons, and only the main controls. It is saved with your account.
 
 ### Voice commands
@@ -62,6 +64,22 @@ Install Node.js 24.9 or newer, then run `npm start` and open <http://127.0.0.1:4
 
 The microphone uses the browser's speech recognition: `en-IN`, or `te-IN` when the Telugu switch is on. This works in Chrome and Edge. Browsers only allow the microphone on `https://` pages or `http://localhost`, so phones need HTTPS (see DEPLOY.md). You can always type the same commands instead.
 
+## How VANI answers questions
+
+Reminder and SOS commands are handled in the app. Other questions go to `POST /api/chat`:
+
+| Situation | What VANI does |
+|---|---|
+| Live information (weather, prices, news, trains, "near me") | SerpAPI search, then Ollama summarises, with sources |
+| Anything else | Ollama answers directly |
+| Ollama is down, search worked | Answer built from the search snippets |
+| Search key missing or search failing | Ollama only, told not to invent today's data, plus a note |
+| Both down | Polite message offering reminders and SOS |
+
+Timeouts are 30 s for Ollama and 10 s for search. Health answers end with "please consult your doctor" and sentences containing doses are removed. OTP, PIN and bank questions always end with "never share your OTP or PIN".
+
+**Known limit:** on a CPU, the small local model answers in Telugu in about 16–29 seconds, and its Telugu can be awkward or wrong. English answers are faster and clearer. Don't rely on it for medical facts.
+
 ## Environment variables
 
 All are optional. Copy `.env.example` to `.env` to change them. `.env` is git-ignored, and secrets are left blank in the example. Inside Docker, `HOST`, `PORT`, the database path and the service URLs are fixed by `docker-compose.yml`.
@@ -72,24 +90,25 @@ All are optional. Copy `.env.example` to `.env` to change them. `.env` is git-ig
 | `SAHAYA_DB_PATH` | `./data/sahaya.sqlite` | SQLite database file |
 | `TRUST_PROXY` | `false` | `true` behind an HTTPS reverse proxy: uses `X-Forwarded-*` headers |
 | `PUBLIC_ORIGIN` | | Public address (e.g. `https://sahaya.example.com`); changes are only accepted from it |
-| `OLLAMA_URL`, `OLLAMA_MODEL` | `http://127.0.0.1:11434`, `qwen3:4b` (Docker: `qwen3:1.7b`) | AI chat |
+| `OLLAMA_URL`, `OLLAMA_MODEL` | `http://127.0.0.1:11434`, `qwen3:4b-instruct` (Docker: `qwen3:1.7b`) | AI chat |
+| `OLLAMA_TIMEOUT_MS`, `SEARCH_TIMEOUT_MS` | `30000`, `10000` | How long to wait for the AI and the search |
 | `SERPAPI_API_KEY` | | Web search for current events |
 | `SARVAM_API_KEY` | | Sarvam natural voice and English speech recognition |
 | `SARVAM_TTS_MODEL`, `SARVAM_TTS_EN_SPEAKER` | `bulbul:v4-flash` | Sarvam voice choice |
 | `LOCAL_TTS_URL` | (Docker: `http://tts:8001`) | Self-hosted Indic Parler-TTS service |
-| `LOCAL_TTS_VOICE`, `LOCAL_TTS_TIMEOUT_MS` | calm, clear voice; `60000` | Voice description and how long to wait for it |
+| `LOCAL_TTS_VOICE`, `LOCAL_TTS_TIMEOUT_MS` | Lalitha; `60000` | Voice description and how long to wait for it |
 | `TTS_CACHE_DIR` | `./data/tts-cache` | Cache of generated speech (`off` to disable) |
-| `SAHAYA_ALLOW_BROWSER_TTS` | `true` | The browser's own voice as the last fallback |
+| `SAHAYA_ALLOW_BROWSER_TTS` | `false` | The browser's own voice as the last fallback |
 | `TTS_DEVICE`, `TTS_VOICE_DESCRIPTION`, `TTS_MODEL_ID`, `TTS_MAX_CHARS`, `HF_TOKEN` | | Settings for the voice service container |
 
-Blank values and obvious placeholders (`your-…-here`) count as "not set".
+Blank values and obvious placeholders (`your-…-here`, `PASTE_…_HERE`) count as "not set".
 
 ## VANI's voice, in order
 
 1. A pre-recorded clip in `public/audio/` for fixed phrases (`tts-phrases.json`). Record them with `npm run audio:generate` once a server voice works. The service worker caches the clips for offline use.
 2. The self-hosted voice service (`--profile voice`). It is skipped automatically when it's not running.
 3. Sarvam, if `SARVAM_API_KEY` is set.
-4. The device's own browser voice.
+4. The device's own browser voice, only when `SAHAYA_ALLOW_BROWSER_TTS=true`. Otherwise the reply stays on screen as text.
 
 Generated speech is cached by text and voice, so a phrase is generated only once.
 
