@@ -468,7 +468,7 @@ async function handleHealth(response) {
 }
 
 // Asks Ollama. Returns the cleaned reply, or null when the AI is down, too slow or returns nothing.
-async function askOllama(language, user, messages, { searchResults = [], health = false } = {}) {
+async function askOllama(language, user, messages, { searchResults = [], health = false, liveUnavailable = false } = {}) {
   const ai = await aiStatus();
   if (!ai.available) return null;
   try {
@@ -478,7 +478,7 @@ async function askOllama(language, user, messages, { searchResults = [], health 
       body: JSON.stringify({
         model: MODEL,
         messages: [
-          { role: "system", content: answers.systemPrompt(language, user.name, { search: searchResults.length > 0, health }) },
+          { role: "system", content: answers.systemPrompt(language, user.name, { search: searchResults.length > 0, health, liveUnavailable }) },
           ...(searchResults.length ? [{ role: "system", content: answers.formatSearchResults(searchResults) }] : []),
           ...messages,
         ],
@@ -556,7 +556,7 @@ async function handleChat(request, response, user) {
   }
 
   // 2. The AI (about 30 s at most), with the search results when there are some.
-  const aiReply = await askOllama(language, user, messages, { searchResults, health });
+  const aiReply = await askOllama(language, user, messages, { searchResults, health, liveUnavailable: search === "not-set" || search === "failed" });
   const sources = searchResults.map(({ title, link }) => ({ title, link }));
   if (aiReply) {
     const mayBeOutdated = search === "not-set" || search === "failed";

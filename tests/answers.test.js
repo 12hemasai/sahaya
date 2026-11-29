@@ -113,3 +113,8 @@ test("the Telugu system prompt asks for Telugu script and short spoken answers",
   assert.match(prompt, /NEVER give medicine names with doses/);
   assert.match(prompt, /web results/);
 });
+
+test("without search, a live-information question tells the model it must not invent today's data", () => {
+  assert.match(answers.systemPrompt("te", "Lakshmi", { liveUnavailable: true }), /NO internet access right now\. NEVER guess or invent/);
+  assert.doesNotMatch(answers.systemPrompt("te", "Lakshmi"), /NO internet access/);
+});
