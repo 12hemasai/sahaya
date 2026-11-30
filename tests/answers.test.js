@@ -288,3 +288,41 @@ test("everyday 'sugar' means diabetes in health questions, and stays sugar elsew
   assert.equal(await answers.questionToEnglish("షుగర్ ఉన్నవాళ్లు ఏం తినాలి?", async () => "What should people with sugar eat?"), "What should people with diabetes eat?");
   assert.equal(await answers.questionToEnglish("షుగర్ ధర ఎంత?", async () => "What is the price of sugar?"), "What is the price of sugar?");
 });
+
+test("every factual question is searched; greetings and small talk are not", () => {
+  for (const question of ["What is diabetes?", "వాట్సాప్‌లో ఫోటో ఎలా పంపాలి?", "బంగారం ధర ఎంత?", "Who is the president of India?", "తిరుపతి ఎక్కడ ఉంది?", "gold rate", "Hello, what is the gold price?", "నమస్తే, ఈరోజు వాతావరణం ఎలా ఉంది?", "ivala vatavaranam ela undi", "What is a story?"]) {
+    assert.equal(integrations.shouldSearch(question), true, question);
+  }
+  for (const text of ["Hello", "hi vani!", "Good morning", "Thank you so much", "How are you?", "Who are you?", "ok", "", "?", "నమస్తే", "నమస్తే వాణి గారు", "ధన్యవాదాలు", "మీరు ఎవరు?", "ఎలా ఉన్నారు?", "నాకు ఒక కథ చెప్పు", "Tell me a story", "namaste", "ela unnaru"]) {
+    assert.equal(integrations.shouldSearch(text), false, text);
+  }
+});
+
+test("search results are reused for 30 minutes; failures and empty results are not stored", async () => {
+  const key = process.env.SERPAPI_API_KEY;
+  process.env.SERPAPI_API_KEY = "private-test-key";
+  let calls = 0, clock = 1_000_000, mode = "ok";
+  const options = { now: () => clock, fetchImpl: async () => { calls += 1; if (mode === "down") throw new Error("offline"); return new Response(JSON.stringify({ organic_results: mode === "empty" ? [] : [{ title: "t", link: "https://example.test/a", snippet: "s" }] }), { status: 200 }); } };
+  try {
+    await integrations.searchWebCached("Cache test price?", "en", options);
+    await integrations.searchWebCached("  cache TEST price ", "en", options);
+    assert.equal(calls, 1);
+    await integrations.searchWebCached("Cache test price?", "te", options);
+    assert.equal(calls, 2);
+    clock += 29 * 60_000;
+    await integrations.searchWebCached("Cache test price?", "en", options);
+    assert.equal(calls, 2);
+    clock += 2 * 60_000;
+    await integrations.searchWebCached("Cache test price?", "en", options);
+    assert.equal(calls, 3);
+    mode = "empty";
+    await integrations.searchWebCached("nothing here", "en", options);
+    mode = "down";
+    await assert.rejects(integrations.searchWebCached("nothing here", "en", options));
+    mode = "ok";
+    assert.equal((await integrations.searchWebCached("nothing here", "en", options)).length, 1);
+    assert.equal(calls, 6);
+  } finally {
+    if (key === undefined) delete process.env.SERPAPI_API_KEY; else process.env.SERPAPI_API_KEY = key;
+  }
+});

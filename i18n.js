@@ -214,6 +214,7 @@
     dayTomorrow: { en: "tomorrow", te: "రేపు" },
     chatYou: { en: "You", te: "మీరు" },
     chatVani: { en: "VANI", te: "వాణి" },
+    searchedFor: { en: "Searched: {text}", te: "వెతికినది: {text}" },
     chatReplay: { en: "Listen again", te: "మళ్లీ వినండి" },
     reminderUpdated: { en: "Done. {title} is now at {time}.", te: "సరే. {title} ఇప్పుడు {time}కి." },
     editNeedTime: { en: "What time should I move it to? Choose it below.", te: "ఏ సమయానికి మార్చాలి? కింద ఎంచుకోండి." },

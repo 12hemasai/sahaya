@@ -1659,3 +1659,4 @@ body.high-contrast .user-message { background: #0b1830; }
   .message { max-width: 92%; padding: 10px 14px 12px; }
   .chat-head .secondary-button { padding: 0 14px; font-size: 15px; }
 }
+.message-searched { display: block; margin-top: 12px; color: #3f4a5f; font-size: 16px; font-weight: 700; }

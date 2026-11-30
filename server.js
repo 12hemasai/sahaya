@@ -565,7 +565,8 @@ async function handleChat(request, response, user) {
   let english = null;
   let translation = "";
   if (language === "te" && integrations.isTranslationConfigured()) {
-    english = await answers.questionToEnglish(latest, translate);
+    // Telugu written in English letters ("ivala vatavaranam") is searched and asked as it was said.
+    english = /[\u0C00-\u0C7F]/.test(latest) ? await answers.questionToEnglish(latest, translate) : latest;
     translation = english ? "ok" : "question-failed";
     if (english) rememberEnglish(user.id, latest, english);
     else console.warn("The Telugu question could not be translated; the answer will be in English.");
@@ -593,29 +594,43 @@ async function handleChat(request, response, user) {
     return result.reply;
   };
 
-  // 1. Live information: search first (about 10 s at most).
+  // 1. Search with what the person said (about 10 s at most): the English of a Telugu question, plus the
+  // Telugu itself for news and nearby places, or when English finds too little.
   let searchResults = [];
   let search = "not-needed"; // "ok" | "not-set" | "failed"
-  if (integrations.needsWebSearch(latest) || (english !== null && integrations.needsWebSearch(english))) {
+  const searchText = [];
+  const live = integrations.needsWebSearch(latest) || (english !== null && integrations.needsWebSearch(english));
+  if (integrations.shouldSearch(latest)) {
     if (!integrations.isSearchConfigured()) {
       search = "not-set";
     } else {
-      try {
-        searchResults = await integrations.searchWeb(english ? english.slice(0, 500) : latest, english ? "en" : language);
-        search = searchResults.length ? "ok" : "failed";
-      } catch (error) {
-        search = "failed";
-        console.warn(`Web search failed: ${error.message}`);
+      const find = async (text, resultLanguage) => {
+        const query = text.slice(0, 500);
+        searchText.push(query);
+        try {
+          return await integrations.searchWebCached(query, resultLanguage);
+        } catch (error) {
+          console.warn(`Web search failed: ${error.message}`);
+          return [];
+        }
+      };
+      const started = Date.now();
+      searchResults = await find(english || latest, english ? "en" : language);
+      if (english && english !== latest && (searchResults.length < 2 || integrations.prefersTeluguResults(latest))) {
+        const local = await find(latest, "te");
+        searchResults = [...searchResults.slice(0, local.length ? 3 : 5), ...local.filter((item) => !searchResults.some((other) => other.link === item.link))].slice(0, 5);
       }
+      search = searchResults.length ? "ok" : "failed";
+      timings.searchMs = Date.now() - started;
     }
   }
 
   // 2. The AI (about 30 s at most), with the search results when there are some.
   const aiStarted = Date.now();
-  const aiReply = await askOllama("en", user, workMessages, { searchResults, health, liveUnavailable: search === "not-set" || search === "failed", forTranslation: language === "te" });
+  const aiReply = await askOllama("en", user, workMessages, { searchResults, health, liveUnavailable: live && search !== "ok", forTranslation: language === "te" });
   timings.aiMs = Date.now() - aiStarted;
   const sources = searchResults.map(({ title, link }) => ({ title, link }));
-  const extra = () => ({ ...(translation ? { translation } : {}), ...(translation && translator ? { translator } : {}), timings });
+  const extra = () => ({ ...(translation ? { translation } : {}), ...(translation && translator ? { translator } : {}), ...(search === "ok" ? { searchText } : {}), timings });
   if (aiReply) {
     const mayBeOutdated = search === "not-set" || search === "failed";
     const reply = await finish(aiReply, { health, mayBeOutdated, moneySecret });

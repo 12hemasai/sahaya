@@ -243,6 +243,23 @@ function sarvamVoice(text, env = process.env) {
   return { model, language: ENGLISH_LOCALE, speaker: env.SARVAM_TTS_EN_SPEAKER || "meera" };
 }
 
+// The same question within 30 minutes uses the stored results: SerpAPI's free searches are limited.
+const SEARCH_CACHE_MS = 30 * 60_000;
+const searchCache = new Map(); // key -> { at, results }
+
+async function searchWebCached(query, language = "en", { fetchImpl = fetch, now = Date.now } = {}) {
+  const key = `${language}\n${String(query || "").toLowerCase().replace(/[\s?.!,।]+/g, " ").trim()}`;
+  const stored = searchCache.get(key);
+  if (stored && now() - stored.at < SEARCH_CACHE_MS) return stored.results;
+  const results = await searchWeb(query, language, fetchImpl);
+  if (results.length) {
+    searchCache.delete(key);
+    searchCache.set(key, { at: now(), results });
+    if (searchCache.size > 200) searchCache.delete(searchCache.keys().next().value);
+  }
+  return results;
+}
+
 async function synthesizeSpeech(text, _language = ENGLISH_LOCALE, fetchImpl = fetch) {
   if (typeof text !== "string" || !text.trim() || text.length > 2500) {
     throw new IntegrationError("Text to speak must be between 1 and 2,500 characters.", 400);
@@ -334,6 +351,25 @@ const LIVE_INFO_TRANSLITERATED = new RegExp(String.raw`\b(?:${[
   "daggaralo", "daggarlo", "dagarlo", "sameepamlo",
 ].join("|")})\b`, "i");
 
+// Greetings, thanks and chit-chat are never searched; every other question is.
+const SMALL_TALK = new RegExp([
+  String.raw`^(?:(?:hi+|hello|hey|namaste|namaskaram|good (?:morning|afternoon|evening|night)|thanks?(?: you)?(?: so much| very much)?|ok(?:ay)?|yes|no|bye|goodbye|see you|welcome|vani|sahaya|garu|dear|please|how are you(?: today)?|how do you do|who are you|what(?:'s| is) your name|what can you do|are you there|can you hear me|nice|very good|great|super|i(?:'m| am) (?:fine|good|ok|okay|happy|sad|bored|lonely|tired))[\s,.!?]*)+$`,
+  String.raw`\b(?:tell|say|sing)\b.{0,20}\b(?:story|joke|song|poem|riddle)\b`,
+  String.raw`^(?:(?:హాయ్|హలో|నమస్తే|నమస్కారం|శుభోదయం|శుభ రాత్రి|శుభరాత్రి|ధన్యవాదాలు|థాంక్స్|థాంక్యూ|సరే|అవును|కాదు|వాణి|సహాయ|గారు|అమ్మా|బాగున్నావా|బాగున్నారా|ఎలా ఉన్నావు|ఎలా ఉన్నారు|నువ్వు ఎవరు|మీరు ఎవరు|నీ పేరు ఏమిటి|నీ పేరు ఏంటి|మీ పేరు ఏమిటి|నేను బాగున్నాను|నాకు బోర్ కొడుతోంది|ఒంటరిగా ఉంది|వినిపిస్తోందా|బాగుంది|చాలా బాగుంది)[\s,.!?]*)+$`,
+  "(?:కథ|జోక్|పాట|పద్యం|పొడుపు కథ)\\s*(?:ఒకటి\\s*)?(?:చెప్పు|చెప్పండి|పాడు|పాడండి)",
+  String.raw`^(?:(?:namaste|namaskaram|dhanyavadalu|bagunnava|bagunnara|ela unnavu|ela unnaru|nuvvu evaru|nee peru enti|mee peru enti|sare|avunu)[\s,.!?]*)+$`,
+].join("|"), "i");
+
+function shouldSearch(message) {
+  const text = String(message || "").trim();
+  return /[\p{L}\p{N}]{2,}/u.test(text) && !SMALL_TALK.test(text);
+}
+
+// News and "near me" questions: Telugu pages are often the better local results.
+function prefersTeluguResults(message) {
+  return /(?:వార్త|న్యూస్|దగ్గర|సమీప|\bnews\b|\bnear(?:by| me)?\b|\bvartalu\b|\bdaggar)/i.test(String(message || ""));
+}
+
 function needsWebSearch(message) {
   const text = String(message || "");
   return LIVE_INFO_ENGLISH.test(text) || LIVE_INFO_TELUGU.test(text) || LIVE_INFO_TRANSLITERATED.test(text);
@@ -347,8 +383,11 @@ module.exports = {
   isSearchConfigured,
   isTranslationConfigured,
   needsWebSearch,
+  prefersTeluguResults,
   resetTranslators,
   searchWeb,
+  searchWebCached,
+  shouldSearch,
   splitForTranslation,
   synthesizeSpeech,
   transcribeAudio,

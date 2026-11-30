@@ -689,7 +689,7 @@ function showLiveWords(text) {
 }
 
 // A chat bubble: the person's words on the right ("మీరు"), VANI's on the left ("వాణి") with a replay button.
-function addMessage(role, text, { loading = false, sources = [] } = {}) {
+function addMessage(role, text, { loading = false, sources = [], searchText = [] } = {}) {
   const article = document.createElement("article");
   article.className = `message ${role === "user" ? "user-message" : "assistant-message"}${loading ? " loading-message" : ""}`;
   if (loading) article.dataset.loading = "true";
@@ -711,6 +711,12 @@ function addMessage(role, text, { loading = false, sources = [] } = {}) {
     article.append(replay);
   }
   if (sources.length) {
+    if (searchText.length) {
+      const searched = document.createElement("small");
+      searched.className = "message-searched";
+      searched.textContent = t("searchedFor", { text: searchText.join(" · ") });
+      article.append(searched);
+    }
     const list = document.createElement("ul");
     list.className = "message-sources";
     sources.forEach((source) => {
@@ -1538,7 +1544,10 @@ async function sendMessage(text) {
       return;
     }
     conversation.push({ role: "assistant", content: result.reply });
-    addMessage("assistant", result.reply, { sources: Array.isArray(result.sources) ? result.sources : [] });
+    addMessage("assistant", result.reply, {
+      sources: Array.isArray(result.sources) ? result.sources : [],
+      searchText: Array.isArray(result.searchText) ? result.searchText.filter((item) => typeof item === "string") : [],
+    });
     updateSafetyBanner(result.reply);
     void speak(result.reply);
   } catch (error) {
