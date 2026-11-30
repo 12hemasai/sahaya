@@ -641,7 +641,8 @@ async function handleChat(request, response, user) {
       const content = /[\u0C00-\u0C7F]/.test(item.content) ? englishOf.get(`${user.id}\n${item.content}`) : item.content;
       return content ? [{ role: item.role, content }] : [];
     }),
-    { role: "user", content: english || latest },
+    // Without a translation, small models answer a Telugu question in (wrong) Telugu unless reminded here.
+    { role: "user", content: english || (language === "te" ? `${latest}\n\n${answers.ENGLISH_ONLY}` : latest) },
   ];
   const health = answers.isHealthQuestion(latest) || (english !== null && answers.isHealthQuestion(english));
   const moneySecret = answers.isMoneySecretQuestion(latest) || (english !== null && answers.isMoneySecretQuestion(english));
@@ -715,7 +716,12 @@ async function handleChat(request, response, user) {
 
   // 2. The AI (about 30 s at most), with the search results when there are some.
   const aiStarted = Date.now();
-  const aiReply = await askOllama("en", user, workMessages, { searchResults, health, liveUnavailable: live && search !== "ok", forTranslation: language === "te" });
+  const askOptions = { searchResults, health, liveUnavailable: live && search !== "ok", forTranslation: language === "te" };
+  let aiReply = await askOllama("en", user, workMessages, askOptions);
+  // Its own Telugu is never used. One more try, only when it answered quickly enough to ask again.
+  if (!aiReply && language === "te" && !english && Date.now() - aiStarted < OLLAMA_TIMEOUT_MS / 2 && (await aiStatus()).available) {
+    aiReply = await askOllama("en", user, [{ role: "user", content: `Question in Telugu: ${latest}\nWrite the answer in the English language, using only English letters.` }], askOptions);
+  }
   timings.aiMs = Date.now() - aiStarted;
   const sources = searchResults.map(({ title, link }) => ({ title, link }));
   const extra = () => ({ ...(translation ? { translation } : {}), ...(translation && translator ? { translator } : {}), ...(search === "ok" && searchText.length ? { searchText } : {}), timings });

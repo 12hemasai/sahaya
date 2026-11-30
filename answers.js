@@ -218,7 +218,10 @@ async function answerToTelugu(english, translate, { health = false, mayBeOutdate
 // Repeated after the web results, which small models otherwise copy word for word.
 const HEALTH_REMINDER = "Reminder for this health answer: do not copy food names, food lists, numbers of servings, medicines or doses from the results. Give only general advice in 2 to 4 short sentences, such as less sugar, less salt and oil, more vegetables and whole grains, water, daily walking and good sleep.";
 
+const ENGLISH_ONLY = "(Answer in English only. Do not use Telugu letters.)";
+
 module.exports = {
+  ENGLISH_ONLY,
   HEALTH_REMINDER,
   TEXT,
   answerFromSnippets,
