@@ -326,3 +326,20 @@ test("search results are reused for 30 minutes; failures and empty results are n
     if (key === undefined) delete process.env.SERPAPI_API_KEY; else process.env.SERPAPI_API_KEY = key;
   }
 });
+
+test("a spoken question (no punctuation) gets its question mark before translating", async () => {
+  const sent = [];
+  const translate = async (text) => { sent.push(text); return "What is the weather like in Hyderabad today?"; };
+  for (const question of ["ఈరోజు హైదరాబాద్ వాతావరణం ఎలా ఉంది", "ఈరోజు హైదరాబాద్ వాతావరణం ఎలా ఉంది?", " ఈరోజు హైదరాబాద్ వాతావరణం ఎలా ఉంది. "]) await answers.questionToEnglish(question, translate);
+  assert.deepEqual(sent, ["ఈరోజు హైదరాబాద్ వాతావరణం ఎలా ఉంది?", "ఈరోజు హైదరాబాద్ వాతావరణం ఎలా ఉంది?", "ఈరోజు హైదరాబాద్ వాతావరణం ఎలా ఉంది."]);
+});
+
+test("a translation that changes the town is refused", async () => {
+  const { placesKept } = require("../free-sources");
+  assert.equal(placesKept("ఈరోజు హైదరాబాద్ వాతావరణం", "what is the weather like in new york today"), false);
+  assert.equal(placesKept("విజయవాడ నుండి తిరుపతికి బస్సు", "bus from Vijayawada to Tirupati"), true);
+  assert.equal(placesKept("విజయవాడ నుండి తిరుపతికి బస్సు", "bus from Vijayawada"), false);
+  assert.equal(placesKept("విశాఖపట్నం వాతావరణం", "weather in Vizag"), true);
+  assert.equal(placesKept("బంగారం ధర ఎంత", "what is the price of gold"), true);
+  assert.equal(await answers.questionToEnglish("ఈరోజు హైదరాబాద్ వాతావరణం ఎలా ఉంది", async () => "what is the weather like in new york today"), null);
+});

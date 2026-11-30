@@ -58,6 +58,7 @@ const CITIES = {
   "వరంగల్": "Warangal", "నిజామాబాద్": "Nizamabad", "కరీంనగర్": "Karimnagar", "ఖమ్మం": "Khammam", "నల్గొండ": "Nalgonda", "నల్లగొండ": "Nalgonda", "మహబూబ్‌నగర్": "Mahbubnagar", "మహబూబ్ నగర్": "Mahbubnagar", "ఆదిలాబాద్": "Adilabad", "సిద్దిపేట": "Siddipet", "మెదక్": "Medak", "రామగుండం": "Ramagundam",
   "చెన్నై": "Chennai", "బెంగళూరు": "Bengaluru", "బెంగుళూరు": "Bengaluru", "ముంబై": "Mumbai", "ముంబయి": "Mumbai", "ఢిల్లీ": "Delhi", "దిల్లీ": "Delhi", "కోల్‌కతా": "Kolkata", "కోల్కతా": "Kolkata", "పూణే": "Pune", "పుణె": "Pune", "అహ్మదాబాద్": "Ahmedabad", "కాశీ": "Varanasi", "వారణాసి": "Varanasi", "షిర్డీ": "Shirdi",
 };
+const OTHER_SPELLINGS = { Visakhapatnam: ["vizag", "vishakhapatnam", "visakha"], Bengaluru: ["bangalore"], Rajahmundry: ["rajamahendravaram", "rajamundry"], Kadapa: ["cuddapah"], Varanasi: ["kashi", "kasi", "benares"], Kolkata: ["calcutta"], Pune: ["poona"], Mumbai: ["bombay"], Chennai: ["madras"], Mahbubnagar: ["mahabubnagar", "mahboobnagar"], Tirumala: ["tirumalai"], Nalgonda: ["nallagonda"], Shirdi: ["shiridi"], Anantapur: ["ananthapur", "anantapuram"], Karimnagar: ["kareemnagar"], Secunderabad: ["sikandrabad"], Kurnool: ["kurnul"], Ongole: ["ongolu"] };
 const CITY_NAMES = Object.keys(CITIES).sort((a, b) => b.length - a.length);
 const TELUGU_OF = Object.fromEntries(Object.entries(CITIES).reverse().map(([telugu, english]) => [english, telugu]));
 const NOT_A_CITY = /^(?:the|a|my|our|your|this|that|here|today|todays|today's|tomorrow|now|right|like|is|it|outside|what|whats|what's|how|will|be|hot|cold|current|please|tell|me|about|weather|temperature|forecast|city|town|village|area|place|india|morning|evening|night|ivala|eeroju|ela|undi|repu|ki|lo|vatavaranam|vaatavaranam|varsham|going|to|rain|raining|there|any|chance|of|in|at|for|vani)$/i;
@@ -193,8 +194,21 @@ async function wikipediaFacts(english, { fetchImpl = fetch, now } = {}) {
   }, now)) || [];
 }
 
+// A translation must keep the towns of the question ("Hyderabad" once became "New York").
+function placesKept(telugu, english) {
+  let rest = String(telugu || "");
+  const translated = String(english || "").toLowerCase();
+  for (const name of CITY_NAMES) {
+    if (!rest.includes(name)) continue;
+    rest = rest.split(name).join(" ");
+    const city = CITIES[name];
+    if (![city.toLowerCase(), ...(OTHER_SPELLINGS[city] || [])].some((spelling) => translated.includes(spelling))) return false;
+  }
+  return true;
+}
+
 function clearCache() {
   cache.clear();
 }
 
-module.exports = { clearCache, factQuery, isHowTo, isWeatherQuestion, placeFrom, weatherAnswer, wikipediaFacts };
+module.exports = { clearCache, factQuery, isHowTo, isWeatherQuestion, placeFrom, placesKept, weatherAnswer, wikipediaFacts };

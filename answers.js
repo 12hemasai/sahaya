@@ -13,6 +13,8 @@
 //   No translation -> the English answer, after a short fixed Telugu line that says so.
 // Pure helpers live here so they can be unit-tested; server.js does the HTTP calls.
 
+const { placesKept } = require("./free-sources");
+
 const TEXT = {
   te: {
     cannotAnswer: "క్షమించండి, ఇప్పుడు ఈ ప్రశ్నకు సమాధానం చెప్పలేకపోతున్నాను. అయినా నేను మీకు రిమైండర్లు పెట్టగలను. అత్యవసరమైతే SOS బటన్ నొక్కండి.",
@@ -182,16 +184,22 @@ function numbersKept(original, translated) {
   return numbersIn(original).every((number) => found.includes(number));
 }
 
-const acceptEnglish = (original) => (text) => Boolean(text.trim()) && !TELUGU_SCRIPT.test(text) && numbersKept(original, text);
+const acceptEnglish = (original) => (text) => Boolean(text.trim()) && !TELUGU_SCRIPT.test(text) && numbersKept(original, text) && placesKept(original, text);
 const acceptTelugu = (original) => (text) => TELUGU_SCRIPT.test(text) && numbersKept(original, text);
 
 const SUGAR_DISEASE = /షుగర్ ?(?:ఉన్న|వ్యాధి|వచ్చి|పేషెంట్|రోగ|జబ్బు)|షుగర్‌ ?(?:ఉన్న|వ్యాధి)/;
+
+// Speech has no punctuation, and without a "?" the translator can go badly wrong.
+function withQuestionMark(text) {
+  const trimmed = String(text || "").trim();
+  return /[.?!।…]$/.test(trimmed) ? trimmed : `${trimmed}?`;
+}
 
 // Telugu question -> English. `translate(text, from, to, accept)` does the call. Null when it cannot be used.
 async function questionToEnglish(question, translate) {
   try {
     const accept = acceptEnglish(question);
-    const english = String(await translate(question, "te-IN", "en-IN", accept) || "").trim();
+    const english = String(await translate(withQuestionMark(question), "te-IN", "en-IN", accept) || "").trim();
     if (!accept(english)) return null;
     // In everyday Telugu "sugar" means diabetes: "people with sugar" -> "people with diabetes".
     return SUGAR_DISEASE.test(question) ? english.replace(/\b(?:sugar disease|sugar)\b(?! (?:level|free|cane))/gi, "diabetes") : english;
