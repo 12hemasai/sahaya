@@ -421,6 +421,54 @@ function startFakeSarvam(port) {
   });
 }
 
+// The welcome page's Try Demo button, as a browser on localhost and a phone on a tunnel link send it.
+async function tryDemoTests() {
+  section("Try Demo button");
+  const http = require("node:http");
+  const server = startServer(4194, {});
+  // fetch() ignores a custom Host header, so this uses node:http.
+  const raw = (method, url, headers) => new Promise((resolve, reject) => {
+    const body = method === "POST" ? "{}" : "";
+    const request = http.request(server.base + url, { method, headers: { ...(body ? { "Content-Type": "application/json", "Content-Length": 2 } : {}), ...headers } }, (response) => {
+      let text = "";
+      response.on("data", (d) => { text += d; });
+      response.on("end", () => {
+        let json = null;
+        try { json = JSON.parse(text); } catch { /* not JSON */ }
+        resolve({ status: response.statusCode, json, setCookie: response.headers["set-cookie"]?.[0] || "" });
+      });
+    });
+    request.on("error", reject);
+    request.end(body);
+  });
+  try {
+    await server.ready;
+    const visitor = new Client(server.base);
+    await check("Try Demo on a fresh, zero-key server → 200 and signed in", visitor.call("POST", "/api/demo-login", {}), 200,
+      (r) => (r.json?.user?.username === "sahaya_demo" && /HttpOnly/.test(r.setCookie || "") && !/;\s*Secure/.test(r.setCookie)) || JSON.stringify(r.json));
+    await check("The demo session works on the next request", visitor.call("GET", "/api/session"), 200, (r) => r.json?.user?.username === "sahaya_demo" || JSON.stringify(r.json));
+    await check("Try Demo by a second visitor → 200", new Client(server.base).call("POST", "/api/demo-login", {}), 200, (r) => r.json?.user?.username === "sahaya_demo" || JSON.stringify(r.json));
+    const tunnel = { Host: "quiet-river.trycloudflare.com", Origin: "https://quiet-river.trycloudflare.com", "X-Forwarded-Proto": "https", "X-Forwarded-For": "203.0.113.9" };
+    const phone = await check("Try Demo through an HTTPS tunnel link → 200 with a cookie", raw("POST", "/api/demo-login", tunnel), 200,
+      (r) => (/sahaya_session=/.test(r.setCookie) && r.json?.user?.username === "sahaya_demo") || JSON.stringify(r));
+    await check("The phone's session works through the tunnel", raw("GET", "/api/session", { ...tunnel, Cookie: (phone?.setCookie || "").split(";")[0] }), 200);
+    await check("Try Demo sent by another website → 403", raw("POST", "/api/demo-login", { ...tunnel, Origin: "https://evil.example" }), 403);
+    for (const [method, url, status] of [["GET", "/api/session", 401], ["POST", "/api/demo-login", 200], ["POST", "/api/logout", 200], ["GET", "/api/reminders", 401]]) {
+      await check(`Damaged cookie on ${method} ${url} → ${status}, no crash`, raw(method, url, { Origin: server.base, Cookie: "other=%; sahaya_session=%E0%A4%A" }), status);
+    }
+    await check("The server is still running after the damaged cookies", visitor.call("GET", "/api/session"), 200);
+    const source = fs.readFileSync(path.join(APP_DIR, "app.js"), "utf8");
+    record("app.js only calls its own server (relative URLs)", !/(?:fetch|api)\(\s*["'`](?:https?:)?\/\//.test(source) && !/localhost:\d|127\.0\.0\.1/.test(source), "");
+    const strings = fs.readFileSync(path.join(APP_DIR, "i18n.js"), "utf8");
+    record("A friendly unreachable-server message exists in English and Telugu", /serverUnreachable: \{ en: "SAHAYA can’t be reached[^"]+", te: "[ఀ-౿][^"]+"/.test(strings) && /serverUnreachable/.test(source), "");
+  } catch (error) {
+    record("try-demo run", false, `${error.message}\n${server.log}`);
+  } finally {
+    server.stop();
+    await server.exited;
+  }
+}
+
 async function teluguTranslationTests() {
   const MODEL = "qwen3:4b-instruct";
   const ollama = await startFakeOllama(8902, MODEL);
@@ -614,6 +662,7 @@ async function productionTests() {
   await dockerDefaultsTests();
   await chatFallbackTests();
   await teluguTranslationTests();
+  await tryDemoTests();
   await productionTests();
 
   const rows = results.filter((r) => !r.section);

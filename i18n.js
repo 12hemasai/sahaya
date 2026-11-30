@@ -151,6 +151,7 @@
     orbVoiceLoading: { en: "VANI’s voice is loading… you can read the answer below", te: "వాణి గొంతు సిద్ధమవుతోంది… సమాధానం కింద చదవండి" },
     thinking: { en: "Thinking…", te: "ఆలోచిస్తున్నాను…" },
     voiceUnavailable: { en: "VANI’s voice is not set up on this server, so answers are shown as text.", te: "ఈ సర్వర్‌లో వాణి గొంతు ఇంకా సిద్ధం కాలేదు, అందుకే సమాధానాలు అక్షరాలుగా చూపిస్తున్నాను." },
+    serverUnreachable: { en: "SAHAYA can’t be reached right now. Please check your internet, wait a moment and try again.", te: "సహాయ సర్వర్‌ను చేరుకోలేకపోతున్నాం. దయచేసి ఇంటర్నెట్ చూసుకుని, కాసేపాగి మళ్లీ ప్రయత్నించండి." },
     chatFailed: { en: "Sorry, I couldn’t get an answer just now. Please try again.", te: "క్షమించండి, ఇప్పుడు సమాధానం రాలేదు. దయచేసి మళ్లీ ప్రయత్నించండి." },
     orbError: { en: "There is a microphone or voice issue", te: "మైక్రోఫోన్ లేదా వాయిస్‌లో సమస్య ఉంది" },
     helloName: { en: "Hello, {name}!", te: "నమస్తే, {name} గారు!" },

@@ -95,7 +95,8 @@ function getCookie(request, name) {
   const cookies = request.headers.cookie || "";
   for (const item of cookies.split(";")) {
     const [key, ...value] = item.trim().split("=");
-    if (key === name) return decodeURIComponent(value.join("="));
+    if (key !== name) continue;
+    try { return decodeURIComponent(value.join("=")); } catch { return ""; } // a damaged cookie counts as no cookie
   }
   return "";
 }
@@ -703,7 +704,7 @@ function gzipCached(filePath, stat) {
   }
 }
 
-const server = http.createServer(async (request, response) => {
+async function handleRequest(request, response) {
   let url;
   try {
     url = new URL(request.url, `http://${request.headers.host || "localhost"}`);
@@ -717,7 +718,7 @@ const server = http.createServer(async (request, response) => {
       sendJson(response, 405, { error: "Method not allowed." });
       return;
     }
-    void handleHealth(response);
+    await handleHealth(response);
     return;
   }
   if (await handleAccountApi(request, response, url.pathname, url)) return;
@@ -726,6 +727,15 @@ const server = http.createServer(async (request, response) => {
     return;
   }
   serveStatic(request, response, url.pathname);
+}
+
+// One bad request must never stop the server for everyone else.
+const server = http.createServer((request, response) => {
+  handleRequest(request, response).catch((error) => {
+    console.error(`${request.method} ${String(request.url).split("?")[0]} failed: ${error.message}`);
+    if (response.headersSent) response.destroy();
+    else sendJson(response, 500, { error: "Something went wrong on the server. Please try again." });
+  });
 });
 
 server.listen(PORT, HOST, async () => {

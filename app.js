@@ -311,17 +311,24 @@ async function api(path, options = {}) {
   const headers = new Headers(options.headers || {});
   headers.set("Accept", "application/json");
   if (options.body !== undefined) headers.set("Content-Type", "application/json");
-  const response = await fetch(path, {
-    ...options,
-    headers,
-    credentials: "same-origin",
-    body: options.body === undefined ? undefined : JSON.stringify(options.body),
-  });
+  const unreachable = () => Object.assign(new Error(t("serverUnreachable")), { unreachable: true });
+  let response;
+  try {
+    // Always a relative path, so requests go to the server this page came from.
+    response = await fetch(path, {
+      ...options,
+      headers,
+      credentials: "same-origin",
+      body: options.body === undefined ? undefined : JSON.stringify(options.body),
+    });
+  } catch {
+    throw unreachable(); // "Failed to fetch": the server is off or restarting, or there is no internet
+  }
   let result;
   try {
     result = await response.json();
   } catch {
-    throw new Error("No response was received from the SAHAYA server. Please try again.");
+    throw unreachable(); // not our server's JSON, for example a tunnel's error page
   }
   if (!response.ok) {
     if (response.status === 401 && profile && !path.includes("/login") && !path.includes("/demo-login")) {
@@ -1718,8 +1725,15 @@ function bindEvents() {
   document.querySelector("#quickDemoButton").addEventListener("click", async (event) => {
     const button = event.currentTarget;
     button.disabled = true;
+    elements.authError.hidden = true;
+    const signIn = () => api("/api/demo-login", { method: "POST", body: {} });
     try {
-      const result = await api("/api/demo-login", { method: "POST", body: {} });
+      // One quiet retry: the server may just be restarting. Signing in to the demo twice is harmless.
+      const result = await signIn().catch(async (error) => {
+        if (!error.unreachable) throw error;
+        await new Promise((resolve) => window.setTimeout(resolve, 1500));
+        return signIn();
+      });
       showApp(result.user);
     } catch (error) {
       elements.authError.textContent = error.message;
