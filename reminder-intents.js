@@ -98,9 +98,27 @@
 
   const TELUGU_DIGITS = { "౦": "0", "౧": "1", "౨": "2", "౩": "3", "౪": "4", "౫": "5", "౬": "6", "౭": "7", "౮": "8", "౯": "9" };
 
+  // Speech recognition often writes times in words: "తొమ్మిది గంటలకు", "ఎనిమిదిన్నరకి", "ఏడింటికి".
+  const TELUGU_NUMBERS = {
+    "ఒకటి": 1, "ఒక": 1, "ఒంటి": 1, "రెండు": 2, "మూడు": 3, "నాలుగు": 4, "ఐదు": 5, "అయిదు": 5, "ఆరు": 6, "ఏడు": 7, "ఎనిమిది": 8, "తొమ్మిది": 9,
+    "పది": 10, "పదకొండు": 11, "పన్నెండు": 12, "పదిహేను": 15, "ఇరవై": 20, "ఇరవై ఐదు": 25, "ముప్పై": 30, "ముప్పయి": 30, "నలభై": 40, "నలభై ఐదు": 45, "యాభై": 50, "అరవై": 60,
+  };
+  const TELUGU_CLOCK = { "రెండింటి": 2, "మూడింటి": 3, "నాలుగింటి": 4, "ఐదింటి": 5, "అయిదింటి": 5, "ఆరింటి": 6, "ఏడింటి": 7, "ఎనిమిదింటి": 8, "తొమ్మిదింటి": 9, "పదింటి": 10, "పదకొండింటి": 11, "పన్నెండింటి": 12 };
+  const longestFirst = (words) => Object.keys(words).sort((a, b) => b.length - a.length).join("|");
+  const NUMBER_BEFORE_UNIT = new RegExp(`(?<![\u0C00-\u0C7F])(${longestFirst(TELUGU_NUMBERS)})(?=\\s*(?:గంట|నిమిష))`, "g");
+  const HALF_PAST = new RegExp(`(?<![\u0C00-\u0C7F])(${longestFirst(TELUGU_NUMBERS)})న్నర(?:\\s*గంటల)?\\s*(?:కు|కి)`, "g");
+  const CLOCK = new RegExp(`(?<![\u0C00-\u0C7F])(${longestFirst(TELUGU_CLOCK)})(?:కి|కు)`, "g");
+
+  function numberWordsToDigits(text) {
+    return text
+      .replace(HALF_PAST, (_, word) => `${TELUGU_NUMBERS[word]}:30 కి`)
+      .replace(CLOCK, (_, word) => `${TELUGU_CLOCK[word]} గంటలకు`)
+      .replace(NUMBER_BEFORE_UNIT, (word) => String(TELUGU_NUMBERS[word]))
+      .replace(/(\d{1,2})\s*గంటల\s*(\d{1,2})\s*నిమిషాల(?:కు|కి)/g, (_, hour, minute) => `${hour}:${minute.padStart(2, "0")} కి`);
+  }
+
   function normalize(message) {
-    return String(message || "")
-      .replace(/[౦-౯]/g, (digit) => TELUGU_DIGITS[digit])
+    return numberWordsToDigits(String(message || "").replace(/[౦-౯]/g, (digit) => TELUGU_DIGITS[digit]))
       .replace(/[‘’]/g, "'")
       .toLowerCase()
       .replace(/[,!?।]+/g, " ")

@@ -537,7 +537,7 @@ function showVoiceLoading(playbackId) {
   const note = document.createElement("small");
   note.className = "voice-note";
   note.textContent = t("voicePreparing");
-  bubble.append(note);
+  bubble.querySelector("p").after(note);
   scrollConversation();
 }
 
@@ -692,7 +692,11 @@ function updateSafetyBanner(text) {
 let conversationId = 0;
 
 function scrollConversation() {
-  elements.conversation.scrollTop = elements.conversation.scrollHeight;
+  // The newest message in view; a long answer is shown from its beginning, not from its links.
+  const box = elements.conversation;
+  const last = box.lastElementChild;
+  if (last && last.offsetHeight > box.clientHeight - 20) box.scrollTop += last.getBoundingClientRect().top - box.getBoundingClientRect().top - 6;
+  else box.scrollTop = box.scrollHeight;
   // Keep the talk button and the status line on screen, with the conversation right below them.
   if (document.body.classList.contains("has-chat") && document.querySelector("#homeView")?.classList.contains("is-active")) {
     document.querySelector(".companion-card").scrollIntoView({ block: "start", behavior: "smooth" });
@@ -755,7 +759,7 @@ function addMessage(role, text, { loading = false, sources = [], searchText = []
     }
     const list = document.createElement("ul");
     list.className = "message-sources";
-    sources.forEach((source) => {
+    sources.slice(0, 3).forEach((source) => {
       let url;
       try { url = new URL(source.link); } catch { return; }
       if (!["http:", "https:"].includes(url.protocol)) return;

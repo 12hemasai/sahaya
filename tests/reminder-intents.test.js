@@ -140,3 +140,21 @@ test("opens medicine reminders from natural voice navigation requests", () => {
   assert.equal(intents.requestedFeature("Show my medicines"), "medicine");
   assert.equal(intents.requestedFeature("How do I use my medicine safely?"), null);
 });
+
+test("Telugu times spoken in words become the right time", () => {
+  const now = new Date(2026, 10, 30, 13, 0, 0).getTime();
+  const at = (text) => {
+    const command = intents.detectVoiceCommand(text, { locale: "te", now });
+    assert.equal(command?.type, "add", text);
+    const date = new Date(command.parsed.scheduledAt);
+    return `${date.getHours()}:${String(date.getMinutes()).padStart(2, "0")}`;
+  };
+  assert.equal(at("రాత్రి తొమ్మిది గంటలకు మందులు గుర్తు చేయి"), "21:00");
+  assert.equal(at("రాత్రి 9 గంటలకు మందులు గుర్తు చేయి"), "21:00");
+  assert.equal(at("ఉదయం ఎనిమిదిన్నరకి బీపీ మాత్ర గుర్తు చేయి"), "8:30");
+  assert.equal(at("సాయంత్రం ఆరింటికి మందులు గుర్తు చేయండి"), "18:00");
+  assert.equal(at("రాత్రి పదకొండు గంటలకు మందులు గుర్తు చేయి"), "23:00");
+  assert.equal(at("రాత్రి తొమ్మిది గంటల ముప్పై నిమిషాలకు మందులు గుర్తు చేయి"), "21:30");
+  assert.equal(at("పదిహేను నిమిషాల తర్వాత మందులు గుర్తు చేయి"), "13:15");
+  assert.equal(intents.detectVoiceCommand("పది నిమిషాల తర్వాత", { locale: "te", now }).minutes, 10);
+});

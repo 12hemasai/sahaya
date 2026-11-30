@@ -1661,3 +1661,5 @@ body.high-contrast .user-message { background: #0b1830; }
 }
 .message-searched { display: block; margin-top: 12px; color: #3f4a5f; font-size: 16px; font-weight: 700; }
 .voice-note { display: block; margin-top: 10px; padding: 6px 12px; border-radius: 12px; color: #5d4410; background: #fdf3da; font-size: 17px; font-weight: 700; }
+.message-sources a { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
+.message-sources li { min-width: 0; }
