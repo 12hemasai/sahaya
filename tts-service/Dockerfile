@@ -18,7 +18,10 @@ RUN pip install --no-cache-dir "torch==2.11.0" "torchaudio==2.11.1" --index-url 
 COPY requirements.txt .
 # The pip cache and retries let a dropped connection resume instead of starting over.
 RUN --mount=type=cache,target=/root/.cache/pip pip install --retries 20 --timeout 120 -r requirements.txt
-COPY app.py .
+# Translation toolkit (IndicTrans2). Installed without its transformers requirement: parler_tts pins 4.46.1.
+RUN --mount=type=cache,target=/root/.cache/pip pip install --retries 20 --timeout 120 sacremoses==0.2.0 indic-nlp-library-itt==0.1.1
+RUN --mount=type=cache,target=/root/.cache/pip pip install --retries 20 --timeout 120 --no-deps indictranstoolkit==1.1.1
+COPY app.py translator.py ./
 
 RUN useradd --create-home tts && mkdir -p /models && chown tts:tts /models
 USER tts

@@ -546,14 +546,25 @@ async function handleChat(request, response, user) {
   const latest = messages[messages.length - 1].content;
   const language = answers.replyLanguage(latest, payload.language);
 
-  // Telugu question and a Sarvam key: work in English and translate the answer back to Telugu.
-  const translate = (text, from, to) => integrations.translateText(text, from, to).catch((error) => {
-    console.warn(`Telugu translation: ${error.message}`); // for example "No credits available."
-    throw error;
-  });
+  // Telugu question: work in English and translate the answer back (IndicTrans2, then Sarvam).
+  const timings = {};
+  let translator = "";
+  const translate = async (text, from, to, accept) => {
+    const started = Date.now();
+    try {
+      const result = await integrations.translateBest(text, from, to, { accept });
+      translator = result.translator;
+      return result.text;
+    } catch (error) {
+      console.warn(`Telugu translation: ${error.message}`); // for example "No credits available."
+      throw error;
+    } finally {
+      timings[to === "en-IN" ? "questionMs" : "answerMs"] = Date.now() - started;
+    }
+  };
   let english = null;
   let translation = "";
-  if (language === "te" && integrations.isSarvamConfigured()) {
+  if (language === "te" && integrations.isTranslationConfigured()) {
     english = await answers.questionToEnglish(latest, translate);
     translation = english ? "ok" : "question-failed";
     if (english) rememberEnglish(user.id, latest, english);
@@ -600,8 +611,11 @@ async function handleChat(request, response, user) {
   }
 
   // 2. The AI (about 30 s at most), with the search results when there are some.
+  const aiStarted = Date.now();
   const aiReply = await askOllama("en", user, workMessages, { searchResults, health, liveUnavailable: search === "not-set" || search === "failed", forTranslation: language === "te" });
+  timings.aiMs = Date.now() - aiStarted;
   const sources = searchResults.map(({ title, link }) => ({ title, link }));
+  const extra = () => ({ ...(translation ? { translation } : {}), ...(translation && translator ? { translator } : {}), timings });
   if (aiReply) {
     const mayBeOutdated = search === "not-set" || search === "failed";
     const reply = await finish(aiReply, { health, mayBeOutdated, moneySecret });
@@ -611,7 +625,7 @@ async function handleChat(request, response, user) {
       path: search === "ok" ? "search+ai" : "ai",
       language,
       ...(mayBeOutdated ? { search } : {}),
-      ...(translation ? { translation } : {}),
+      ...extra(),
     });
     return;
   }
@@ -621,7 +635,7 @@ async function handleChat(request, response, user) {
   if (fromSnippets) {
     // Without a translation these are the web pages' own words, already inside the fixed Telugu lines.
     const reply = english ? await finish(fromSnippets, { health, moneySecret, snippets: true }) : answers.withNotes(fromSnippets, language, { health, moneySecret });
-    sendJson(response, 200, { reply, sources, path: "search-only", language, ...(translation ? { translation } : {}) });
+    sendJson(response, 200, { reply, sources, path: "search-only", language, ...extra() });
     return;
   }
 

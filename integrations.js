@@ -169,6 +169,73 @@ async function translateText(text, source, target, fetchImpl = fetch, timeoutMs 
   return translated.join(" ");
 }
 
+// ----- Translation: the free local IndicTrans2 service first, then Sarvam -----
+// A translator that just failed is skipped for a while, so answers are not delayed again and again.
+const translatorDownUntil = { indictrans2: 0, sarvam: 0 };
+
+function localTranslateUrl() {
+  return String(process.env.LOCAL_TTS_URL || "").trim().replace(/\/+$/, "");
+}
+
+function isTranslationConfigured() {
+  return Boolean(localTranslateUrl()) || isSarvamConfigured();
+}
+
+// IndicTrans2 runs inside the voice service (tts-service, POST /translate).
+async function translateLocal(text, source, target, fetchImpl = fetch, timeoutMs = Number.parseInt(process.env.LOCAL_TRANSLATE_TIMEOUT_MS || "", 10) || 25_000) {
+  const url = localTranslateUrl();
+  if (!url) throw new IntegrationError("The local translator is not configured.", 503);
+  const signal = AbortSignal.timeout(timeoutMs);
+  let response;
+  try {
+    response = await fetchImpl(`${url}/translate`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text: String(text).trim().slice(0, 4000), source, target }),
+      signal,
+    });
+  } catch (error) {
+    throw new IntegrationError(error.name === "TimeoutError" || error.name === "AbortError" ? "The local translator timed out." : "Could not connect to the local translator.");
+  }
+  let payload = null;
+  try { payload = await response.json(); } catch { /* handled below */ }
+  if (!response.ok) throw new IntegrationError(`The local translator is not ready (HTTP ${response.status}).`, 503);
+  if (typeof payload?.translated_text !== "string" || !payload.translated_text.trim()) throw new IntegrationError("The local translator returned nothing.");
+  return payload.translated_text.trim();
+}
+
+// Returns { text, translator }. Throws only when no translator works. `accept` can refuse a result
+// (wrong script, a lost number), and then the next translator is tried.
+async function translateBest(text, source, target, { accept = () => true, fetchImpl = fetch, now = Date.now } = {}) {
+  const failures = [];
+  const order = [
+    ["indictrans2", Boolean(localTranslateUrl()), () => translateLocal(text, source, target, fetchImpl)],
+    ["sarvam", isSarvamConfigured(), () => translateText(text, source, target, fetchImpl)],
+  ];
+  for (const [translator, configured, run] of order) {
+    if (!configured) continue;
+    if (now() < translatorDownUntil[translator]) {
+      failures.push(`${translator}: skipped after a recent failure`);
+      continue;
+    }
+    try {
+      const translated = await run();
+      if (accept(translated)) return { text: translated, translator };
+      failures.push(`${translator}: result refused`);
+    } catch (error) {
+      failures.push(`${translator}: ${error.message}`);
+      // No credits does not fix itself quickly; the local service may only be starting.
+      translatorDownUntil[translator] = now() + (translator === "sarvam" ? 10 * 60_000 : 15_000);
+    }
+  }
+  throw new IntegrationError(`No translation. ${failures.join(" | ") || "Nothing is configured."}`, 503);
+}
+
+function resetTranslators() {
+  translatorDownUntil.indictrans2 = 0;
+  translatorDownUntil.sarvam = 0;
+}
+
 // Sarvam speaks Telugu text with a Telugu voice; everything else keeps the English voice.
 function sarvamVoice(text, env = process.env) {
   const model = env.SARVAM_TTS_MODEL || "bulbul:v4-flash";
@@ -278,10 +345,14 @@ module.exports = {
   isRealKey,
   isSarvamConfigured,
   isSearchConfigured,
+  isTranslationConfigured,
   needsWebSearch,
+  resetTranslators,
   searchWeb,
   splitForTranslation,
   synthesizeSpeech,
   transcribeAudio,
+  translateBest,
+  translateLocal,
   translateText,
 };

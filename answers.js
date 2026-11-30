@@ -164,11 +164,31 @@ function withoutDoctorLine(reply) {
   return rest.length ? rest.join(" ") : reply;
 }
 
-// Telugu question -> English. `translate(text, from, to)` does the call. Null when it cannot be used.
+// Every number in the text, without thousands separators, in any digits: "₹13,043.69" -> "13043.69".
+function numbersIn(text) {
+  return (String(text || "").replace(/[౦-౯]/g, (digit) => String(digit.charCodeAt(0) - 0x0c66)).match(/\d[\d,]*(?:\.\d+)?/g) || [])
+    .map((number) => number.replace(/,/g, "").replace(/\.0+$/, ""));
+}
+
+// A translation that loses or changes a number (a price, a phone number, a time) is not used.
+function numbersKept(original, translated) {
+  const found = numbersIn(translated);
+  return numbersIn(original).every((number) => found.includes(number));
+}
+
+const acceptEnglish = (original) => (text) => Boolean(text.trim()) && !TELUGU_SCRIPT.test(text) && numbersKept(original, text);
+const acceptTelugu = (original) => (text) => TELUGU_SCRIPT.test(text) && numbersKept(original, text);
+
+const SUGAR_DISEASE = /షుగర్ ?(?:ఉన్న|వ్యాధి|వచ్చి|పేషెంట్|రోగ|జబ్బు)|షుగర్‌ ?(?:ఉన్న|వ్యాధి)/;
+
+// Telugu question -> English. `translate(text, from, to, accept)` does the call. Null when it cannot be used.
 async function questionToEnglish(question, translate) {
   try {
-    const english = String(await translate(question, "te-IN", "en-IN") || "").trim();
-    return english && !TELUGU_SCRIPT.test(english) ? english : null;
+    const accept = acceptEnglish(question);
+    const english = String(await translate(question, "te-IN", "en-IN", accept) || "").trim();
+    if (!accept(english)) return null;
+    // In everyday Telugu "sugar" means diabetes: "people with sugar" -> "people with diabetes".
+    return SUGAR_DISEASE.test(question) ? english.replace(/\b(?:sugar disease|sugar)\b(?! (?:level|free|cane))/gi, "diabetes") : english;
   } catch {
     return null;
   }
@@ -180,9 +200,9 @@ async function answerToTelugu(english, translate, { health = false, mayBeOutdate
   const body = health ? withoutDoctorLine(english) : english;
   let telugu = "";
   try {
-    telugu = String(await translate(body, "en-IN", "te-IN") || "").replace(/\s+/g, " ").trim();
+    telugu = String(await translate(body, "en-IN", "te-IN", acceptTelugu(body)) || "").replace(/\s+/g, " ").trim();
   } catch { /* shown in English below */ }
-  const translated = TELUGU_SCRIPT.test(telugu);
+  const translated = acceptTelugu(body)(telugu);
   let reply = translated ? telugu : `${TEXT.te.answerInEnglish} ${body}`;
   if (!/[.!?।]$/.test(reply)) reply += ".";
   if (snippets) reply = `${TEXT.te.fromTheWeb} ${reply} ${TEXT.te.seeSources}`;
@@ -197,6 +217,7 @@ module.exports = {
   formatSearchResults,
   isHealthQuestion,
   isMoneySecretQuestion,
+  numbersKept,
   questionToEnglish,
   replyLanguage,
   sentences,

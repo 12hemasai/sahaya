@@ -184,7 +184,7 @@ test("translateText fails cleanly on timeout, errors, empty answers and no key, 
 test("questionToEnglish gives English, or null when Sarvam fails or does not translate", async () => {
   const calls = [];
   assert.equal(await answers.questionToEnglish("బంగారం ధర ఎంత?", async (...args) => { calls.push(args); return " What is the gold price? "; }), "What is the gold price?");
-  assert.deepEqual(calls, [["బంగారం ధర ఎంత?", "te-IN", "en-IN"]]);
+  assert.deepEqual(calls.map((call) => call.slice(0, 3)), [["బంగారం ధర ఎంత?", "te-IN", "en-IN"]]);
   assert.equal(await answers.questionToEnglish("బంగారం", async () => { throw new Error("timed out"); }), null);
   assert.equal(await answers.questionToEnglish("బంగారం", async () => "బంగారం"), null);
   assert.equal(await answers.questionToEnglish("బంగారం", async () => ""), null);
@@ -221,4 +221,70 @@ test("answerToTelugu keeps an answer that is only a doctor line, and wraps searc
 test("the prompt for answers that will be translated asks for plain, short English for an elderly person", () => {
   assert.match(answers.systemPrompt("en", "Lakshmi", { forTranslation: true }), /elderly[\s\S]*plain words and 2 to 4 short/);
   assert.doesNotMatch(answers.systemPrompt("en", "Lakshmi"), /translated into Telugu/);
+});
+
+test("a translation that loses or changes a number is refused; digits may be Telugu or grouped differently", async () => {
+  assert.equal(answers.numbersKept("₹13,043.69 for 24 karat", "24 క్యారెట్లకు ₹13043.69"), true);
+  assert.equal(answers.numbersKept("Call 112", "౧౧౨కు కాల్ చేయండి"), true);
+  assert.equal(answers.numbersKept("Walk 30 minutes", "నడవండి"), false);
+  assert.equal(answers.numbersKept("Call 112", "1120కి కాల్ చేయండి"), false);
+  const lost = await answers.answerToTelugu("Gold is 13,043 rupees.", async () => "బంగారం ధర 1,304 రూపాయలు.");
+  assert.equal(lost.translated, false);
+  assert.equal(lost.reply, "ఈ సమాధానం ఇంగ్లీష్‌లో ఉంది. Gold is 13,043 rupees.");
+});
+
+test("translation order: IndicTrans2, then Sarvam; failures are skipped for a while; nothing configured never crashes", async () => {
+  const url = process.env.LOCAL_TTS_URL;
+  const local = (text) => new Response(JSON.stringify({ translated_text: text, ms: 5 }), { status: 200 });
+  const calls = [];
+  const make = ({ localMode, sarvamMode }) => async (address, options) => {
+    const isLocal = String(address).startsWith("http://voice.test");
+    calls.push(isLocal ? "local" : "sarvam");
+    const mode = isLocal ? localMode : sarvamMode;
+    if (mode === "down") throw new Error("connection refused");
+    if (mode === "loading") return new Response("{}", { status: 503 });
+    if (mode === "credits") return new Response(JSON.stringify({ error: { message: "No credits available." } }), { status: 402 });
+    assert.equal(options.method, "POST");
+    return isLocal ? local(mode || "స్థానిక అనువాదం.") : sarvamReply(mode || "సర్వం అనువాదం.");
+  };
+  try {
+    process.env.LOCAL_TTS_URL = "http://voice.test/";
+    await withSarvamKey("private-test-key", async () => {
+      integrations.resetTranslators();
+      assert.deepEqual(await integrations.translateBest("Hi", "en-IN", "te-IN", { fetchImpl: make({}) }), { text: "స్థానిక అనువాదం.", translator: "indictrans2" });
+      assert.deepEqual(calls.splice(0), ["local"]);
+      for (const localMode of ["down", "loading"]) {
+        integrations.resetTranslators();
+        assert.equal((await integrations.translateBest("Hi", "en-IN", "te-IN", { fetchImpl: make({ localMode }) })).translator, "sarvam");
+        assert.deepEqual(calls.splice(0), ["local", "sarvam"]);
+      }
+      // A refused result (wrong script, lost number) goes to the next translator.
+      integrations.resetTranslators();
+      assert.equal((await integrations.translateBest("Hi", "en-IN", "te-IN", { fetchImpl: make({ localMode: "English" }), accept: (text) => /[ఀ-౿]/.test(text) })).translator, "sarvam");
+      calls.splice(0);
+      integrations.resetTranslators();
+      const both = make({ localMode: "down", sarvamMode: "credits" });
+      await assert.rejects(integrations.translateBest("Hi", "en-IN", "te-IN", { fetchImpl: both }), (error) => /No credits/.test(error.message) && !error.message.includes("private-test-key"));
+      await assert.rejects(integrations.translateBest("Hi", "en-IN", "te-IN", { fetchImpl: both }), /skipped/);
+      assert.deepEqual(calls.splice(0), ["local", "sarvam"]); // the second attempt called nobody
+      const body = [];
+      integrations.resetTranslators();
+      await integrations.translateLocal("బంగారం", "te-IN", "en-IN", async (address, options) => { body.push(String(address), JSON.parse(options.body)); return local("Gold"); });
+      assert.deepEqual(body, ["http://voice.test/translate", { text: "బంగారం", source: "te-IN", target: "en-IN" }]);
+    });
+    delete process.env.LOCAL_TTS_URL;
+    await withSarvamKey(null, async () => {
+      integrations.resetTranslators();
+      assert.equal(integrations.isTranslationConfigured(), false);
+      await assert.rejects(integrations.translateBest("Hi", "en-IN", "te-IN", { fetchImpl: async () => { throw new Error("must not be called"); } }), /Nothing is configured/);
+    });
+  } finally {
+    integrations.resetTranslators();
+    if (url === undefined) delete process.env.LOCAL_TTS_URL; else process.env.LOCAL_TTS_URL = url;
+  }
+});
+
+test("everyday 'sugar' means diabetes in health questions, and stays sugar elsewhere", async () => {
+  assert.equal(await answers.questionToEnglish("షుగర్ ఉన్నవాళ్లు ఏం తినాలి?", async () => "What should people with sugar eat?"), "What should people with diabetes eat?");
+  assert.equal(await answers.questionToEnglish("షుగర్ ధర ఎంత?", async () => "What is the price of sugar?"), "What is the price of sugar?");
 });

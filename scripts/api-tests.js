@@ -383,7 +383,7 @@ function startFakeOllama(port, model) {
       if (fake.mode === "error") return send(500, { error: "model crashed" });
       if (fake.mode === "slow") return setTimeout(() => send(200, { message: { content: "too late" } }), 3000);
       const usedSearch = request.messages.some((m) => m.role === "system" && m.content.startsWith("Web results:"));
-      const content = `<think>thinking</think>${usedSearch ? "According to the web results, here is the answer." : "Here is a general answer."} Take 500 mg daily. Eat beef. ఇది తప్పు. **Second sentence.**`;
+      const content = `<think>thinking</think>${usedSearch ? "According to the web results, here is the answer." : "Here is a general answer."}${/health question/.test(request.messages[0].content) ? " Take 500 mg daily. Eat beef." : ""} ఇది తప్పు. **Second sentence.**`;
       return send(200, { message: { role: "assistant", content } });
     }
     send(404, {});
@@ -414,7 +414,7 @@ function startFakeSarvam(port) {
     if (fake.mode === "error" || (fake.mode === "answer-error" && toTelugu)) return send(500, { error: { message: "translate broke" } });
     if (fake.mode === "slow") return setTimeout(() => send(200, { translated_text: "too late" }), 3000);
     const questions = [[/వాతావరణ/, "What is the weather today?"], [/షుగర్/, "What should people with diabetes eat?"], [/OTP/, "Can I share my OTP?"]];
-    send(200, { translated_text: toTelugu ? "ఇది అనువదించిన జవాబు." : (questions.find(([pattern]) => pattern.test(request.input))?.[1] || "How do I send a photo on WhatsApp?") });
+    send(200, { translated_text: toTelugu ? ["ఇది అనువదించిన జవాబు.", ...(request.input.match(/\d+/g) || [])].join(" ") : (questions.find(([pattern]) => pattern.test(request.input))?.[1] || "How do I send a photo on WhatsApp?") });
   });
 }
 
@@ -500,7 +500,7 @@ async function teluguTranslationTests() {
       (r.json?.language === "en" && !r.json.translation && sarvam.calls.length === before) || JSON.stringify(r.json));
     ollama.mode = "error";
     await check("Ollama down + search OK → translated snippets inside fixed Telugu lines", ask(user, "ఈరోజు వాతావరణం ఎలా ఉంది?"), 200, (r) =>
-      (r.json?.path === "search-only" && r.json.reply === "ఇంటర్నెట్‌లో దొరికిన సమాచారం: ఇది అనువదించిన జవాబు. పూర్తి వివరాలకు కింది లింకులు చూడండి." && r.json.sources.length === 2) || JSON.stringify(r.json));
+      (r.json?.path === "search-only" && r.json.reply === "ఇంటర్నెట్‌లో దొరికిన సమాచారం: ఇది అనువదించిన జవాబు. 31. పూర్తి వివరాలకు కింది లింకులు చూడండి." && r.json.sources.length === 2) || JSON.stringify(r.json));
     search.mode = "error";
     await check("Ollama and search down → the fixed Telugu message", ask(user, "ఈరోజు వాతావరణం ఎలా ఉంది?"), 200, (r) =>
       (r.json?.path === "unavailable" && /SOS/.test(r.json.reply) && /రిమైండర్లు/.test(r.json.reply)) || JSON.stringify(r.json));
@@ -509,17 +509,61 @@ async function teluguTranslationTests() {
     sarvam.mode = "answer-error";
     await check("Answer not translated → English after a Telugu line, safety line still Telugu", ask(user, "OTP ఎవరికైనా చెప్పవచ్చా?"), 200, (r) =>
       (r.json?.translation === "answer-failed" && r.json.reply.startsWith("ఈ సమాధానం ఇంగ్లీష్‌లో ఉంది. Here is a general answer.") && r.json.reply.endsWith(OTP)) || JSON.stringify(r.json));
+    const callsBefore = sarvam.calls.length;
+    sarvam.mode = "ok";
+    await check("After a failure Sarvam is left alone for a while (no delay, no repeated calls)", ask(user, "వాట్సాప్‌లో ఫోటో ఎలా పంపాలి?"), 200, (r) =>
+      (r.json?.translation === "question-failed" && sarvam.calls.length === callsBefore && r.json.reply.startsWith("ఈ సమాధానం ఇంగ్లీష్‌లో ఉంది.")) || JSON.stringify(r.json));
     for (const mode of ["error", "slow"]) {
       sarvam.mode = mode;
       const started = Date.now();
       await check(`Sarvam ${mode} → safe fallback: English after the fixed Telugu line`, ask(user, "వాట్సాప్‌లో ఫోటో ఎలా పంపాలి?"), 200, (r) =>
         (r.json?.path === "ai" && r.json.translation === "question-failed" && r.json.reply.startsWith("ఈ సమాధానం ఇంగ్లీష్‌లో ఉంది. Here is a general answer.") && Date.now() - started < 2500) || JSON.stringify(r.json));
     }
+    for (const line of server.log.split("\n").filter((l) => /Telugu translation/.test(l)).slice(0, 1)) record("The log says why a translation failed", /sarvam: /.test(line), line.slice(0, 120));
     record("The Sarvam key never appears in the server log", !server.log.includes("fake-sarvam-key-123"), "");
   } catch (error) {
     record("telugu-translation run", false, `${error.message}\n${server.log}`);
   } finally {
     server.stop();
+  }
+
+  // IndicTrans2 in the voice service, with Sarvam behind it.
+  const http = require("node:http");
+  const indic = { mode: "ok", calls: [] };
+  indic.server = http.createServer((req, res) => {
+    let body = "";
+    req.on("data", (d) => { body += d; });
+    req.on("end", () => {
+      const send = (status, json) => { res.writeHead(status, { "Content-Type": "application/json" }); res.end(JSON.stringify(json)); };
+      if (req.url === "/health") return send(200, { status: "ok" });
+      if (req.url !== "/translate") return send(404, {});
+      const request = JSON.parse(body);
+      indic.calls.push(request);
+      if (indic.mode === "loading") return send(503, { detail: "Translation is loading." });
+      send(200, { ms: 3, translated_text: request.target === "en-IN" ? "What should people with diabetes eat?" : "ఇది స్థానిక అనువాదం." });
+    });
+  });
+  await new Promise((resolve) => indic.server.listen(8905, "127.0.0.1", resolve));
+  const withLocal = startServer(4197, { OLLAMA_URL: "http://127.0.0.1:8902", OLLAMA_MODEL: MODEL, LOCAL_TTS_URL: "http://127.0.0.1:8905", SARVAM_API_KEY: "fake-sarvam-key-123", SARVAM_API_BASE: "http://127.0.0.1:8904" });
+  try {
+    await withLocal.ready;
+    const user = new Client(withLocal.base);
+    await user.call("POST", "/api/demo-login", {});
+    sarvam.mode = "ok";
+    const sarvamBefore = sarvam.calls.length;
+    await check("IndicTrans2 is used first; exact doctor line added; Sarvam not called", ask(user, "షుగర్ ఉన్నవాళ్లు ఏం తినాలి?"), 200, (r) =>
+      (r.json?.translator === "indictrans2" && r.json.reply === `ఇది స్థానిక అనువాదం. ${DOCTOR}` && sarvam.calls.length === sarvamBefore && r.json.timings?.aiMs >= 0 && r.json.timings.questionMs >= 0
+        && !indic.calls.some((c) => /సంప్రదించండి|consult/i.test(c.text) || /beef|500 mg/.test(c.text))) || JSON.stringify(r.json));
+    indic.mode = "loading";
+    await check("IndicTrans2 still loading → Sarvam", ask(user, "షుగర్ ఉన్నవాళ్లు ఏం తినాలి?"), 200, (r) =>
+      (r.json?.translator === "sarvam" && r.json.reply === `ఇది అనువదించిన జవాబు. ${DOCTOR}`) || JSON.stringify(r.json));
+  } catch (error) {
+    record("indictrans2 run", false, `${error.message}\n${withLocal.log}`);
+  } finally {
+    withLocal.stop();
+    await withLocal.exited;
+    indic.server.closeAllConnections?.();
+    indic.server.close();
   }
 
   const noKey = startServer(4198, { OLLAMA_URL: "http://127.0.0.1:8902", OLLAMA_MODEL: MODEL, SARVAM_API_BASE: "http://127.0.0.1:8904" });

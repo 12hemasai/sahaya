@@ -4,6 +4,7 @@ Only server.js talks to this service. Run it bound to 127.0.0.1 (see the Dockerf
 never on a public address.
 
   GET  /health      -> {"status": "ok", "model": ..., "device": ...}
+  POST /translate   {"text": "...", "source": "te-IN" | "en-IN", "target": ...} -> {"translated_text": "...", "ms": 0}
   POST /synthesize  {"text": "...", "voice": "<voice description>", "format": "mp3" | "wav"} -> audio bytes
 
 Environment:
@@ -45,6 +46,8 @@ from parler_tts import ParlerTTSForConditionalGeneration
 from pydantic import BaseModel, Field
 from transformers import AutoTokenizer
 
+import translator
+
 # docker-compose passes unset settings as empty strings, so empty values fall back to the defaults too.
 MODEL_ID = os.environ.get("TTS_MODEL_ID") or "ai4bharat/indic-parler-tts"
 DEVICE = os.environ.get("TTS_DEVICE") or ("cuda:0" if torch.cuda.is_available() else "cpu")
@@ -62,6 +65,8 @@ tokenizer = AutoTokenizer.from_pretrained(MODEL_ID)
 description_tokenizer = AutoTokenizer.from_pretrained(model.config.text_encoder._name_or_path)
 SAMPLE_RATE = model.config.sampling_rate
 generation_lock = threading.Lock()  # one generation at a time keeps memory use predictable
+
+translator.load_in_background()
 
 app = FastAPI(title="SAHAYA voice service", docs_url=None, redoc_url=None)
 
@@ -123,7 +128,23 @@ def to_mp3(wav: bytes) -> bytes | None:
 
 @app.get("/health")
 def health():
-    return {"status": "ok", "model": MODEL_ID, "device": DEVICE, "mp3": bool(shutil.which("ffmpeg"))}
+    return {"status": "ok", "model": MODEL_ID, "device": DEVICE, "mp3": bool(shutil.which("ffmpeg")), "translate": translator.state["status"]}
+
+
+class TranslateRequest(BaseModel):
+    text: str = Field(min_length=1, max_length=translator.MAX_CHARS)
+    source: str = Field(pattern="^(te-IN|en-IN)$")
+    target: str = Field(pattern="^(te-IN|en-IN)$")
+
+
+@app.post("/translate")
+def translate(request: TranslateRequest):
+    if request.source == request.target:
+        raise HTTPException(status_code=422, detail="Source and target must differ.")
+    if translator.state["status"] != "ready":
+        raise HTTPException(status_code=503, detail=f"Translation is {translator.state['status']}.")
+    text, milliseconds = translator.translate(request.text, request.source, request.target)
+    return {"translated_text": text, "ms": milliseconds}
 
 
 @app.post("/synthesize")
