@@ -225,7 +225,7 @@ async function translateBest(text, source, target, { accept = () => true, fetchI
     } catch (error) {
       failures.push(`${translator}: ${error.message}`);
       // No credits does not fix itself quickly; the local service may only be starting.
-      translatorDownUntil[translator] = now() + (translator === "sarvam" ? 10 * 60_000 : 15_000);
+      translatorDownUntil[translator] = now() + (translator === "sarvam" ? 10 * 60_000 : /Could not connect/.test(error.message) ? 2 * 60_000 : 15_000);
     }
   }
   throw new IntegrationError(`No translation. ${failures.join(" | ") || "Nothing is configured."}`, 503);

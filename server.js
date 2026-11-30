@@ -557,6 +557,24 @@ function rememberEnglish(userId, telugu, english) {
   if (englishOf.size > 200) englishOf.delete(englishOf.keys().next().value);
 }
 
+async function sendWeather(response, question, language, english = "") {
+  const started = Date.now();
+  let weather = null;
+  try {
+    weather = await freeSources.weatherAnswer(question, { language, english });
+  } catch (error) {
+    console.warn(`Weather: ${error.message}`);
+  }
+  sendJson(response, 200, {
+    reply: weather ? weather.reply : answers.TEXT[language].weatherFailed,
+    sources: weather ? weather.sources : [],
+    path: weather ? "weather" : "weather-failed",
+    language,
+    ...(weather ? {} : { notice: "weather-failed" }),
+    timings: { searchMs: Date.now() - started },
+  });
+}
+
 // Open questions. Reminder and SOS commands never get here (app.js handles them with reminder-intents.js).
 // The reply always comes back as 200 with `path` saying how it was made:
 //   "search+ai", "ai", "search-only" (AI down: built from the snippets) or "unavailable" (both down).
@@ -585,6 +603,12 @@ async function handleChat(request, response, user) {
 
   const latest = messages[messages.length - 1].content;
   const language = answers.replyLanguage(latest, payload.language);
+
+  // Weather without a search key: a fixed sentence with the measured numbers, so no translation and no AI.
+  if (!integrations.isSearchConfigured() && freeSources.isWeatherQuestion(latest)) {
+    await sendWeather(response, latest, language);
+    return;
+  }
 
   // Telugu question: work in English and translate the answer back (IndicTrans2, then Sarvam).
   const timings = {};
@@ -644,22 +668,9 @@ async function handleChat(request, response, user) {
   let freeFacts = false;
   if (!integrations.isSearchConfigured() && integrations.shouldSearch(latest)) {
     search = "not-set";
-    // Free sources without a key. Weather is a fixed sentence with measured numbers: no AI, in either language.
-    if (freeSources.isWeatherQuestion(latest) || (english && freeSources.isWeatherQuestion(english))) {
-      let weather = null;
-      try {
-        weather = await freeSources.weatherAnswer(latest, { language, english: english || "" });
-      } catch (error) {
-        console.warn(`Weather: ${error.message}`);
-      }
-      sendJson(response, 200, {
-        reply: weather ? weather.reply : answers.TEXT[language].weatherFailed,
-        sources: weather ? weather.sources : [],
-        path: weather ? "weather" : "weather-failed",
-        language,
-        ...(weather ? {} : { notice: "weather-failed" }),
-        timings: { ...timings, searchMs: Date.now() - started },
-      });
+    // Free sources without a key (most weather questions were already answered above).
+    if (english && freeSources.isWeatherQuestion(english)) {
+      await sendWeather(response, latest, language, english);
       return;
     }
     // Other live information is never guessed.
