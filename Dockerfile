@@ -11,7 +11,7 @@ WORKDIR /app
 # .dockerignore keeps secrets (.env), local data, tests and the voice service out of the image.
 COPY . .
 
-RUN mkdir -p /app/data && chown -R node:node /app/data
+RUN mkdir -p /app/data /ollama && chown -R node:node /app/data /ollama
 USER node
 VOLUME ["/app/data"]
 EXPOSE 4173

@@ -7,6 +7,7 @@ const zlib = require("node:zlib");
 const database = require("./database");
 const integrations = require("./integrations");
 const answers = require("./answers");
+const freeSources = require("./free-sources");
 const { createTts } = require("./tts");
 
 const ROOT = __dirname;
@@ -181,24 +182,48 @@ async function welcomeVoiceProvider() {
   return status.browserFallback ? "browser" : "none";
 }
 
-// ----- Optional AI (Ollama). With docker compose it only runs with --profile ai. -----
-const AI_NOT_SET_UP = "AI chat is not set up. Start it with “docker compose --profile ai up”, or install Ollama on this computer.";
+// ----- AI (Ollama). With docker compose it is set up in the background (docker/ai-service.js). -----
+const AI_OFF = /^(?:0|off|false|no|none|disabled)$/i.test(String(process.env.SAHAYA_AI || "").trim());
+const AI_NOT_SET_UP = "AI chat is not set up. Start SAHAYA with “docker compose up”, or install Ollama on this computer.";
+const AI_PHASES = new Set(["starting", "downloading-engine", "checking", "unpacking", "starting-engine", "downloading-model", "loading-model"]);
+// OLLAMA_MODEL=auto: whichever of these is installed, best first.
+const AUTO_MODELS = ["qwen3:4b-instruct", "qwen3:1.7b"];
+let activeModel = MODEL === "auto" ? AUTO_MODELS[0] : MODEL;
 let aiStatusCache = { checkedAt: 0, value: null };
 
+// What the AI container is doing now (only with docker compose).
+async function aiSetup() {
+  const url = String(process.env.OLLAMA_STATUS_URL || "").trim();
+  if (!url) return null;
+  try {
+    const response = await fetch(url, { signal: AbortSignal.timeout(1500) });
+    const data = await response.json();
+    return AI_PHASES.has(data.phase) ? { phase: data.phase, percent: Math.max(0, Math.min(100, Math.floor(Number(data.percent) || 0))), model: String(data.model || "").slice(0, 60) } : null;
+  } catch {
+    return null;
+  }
+}
+
 async function aiStatus() {
-  if (aiStatusCache.value && Date.now() - aiStatusCache.checkedAt < 10_000) return aiStatusCache.value;
+  if (AI_OFF) return { available: false, setUp: false, off: true, model: "", message: "AI chat is switched off (SAHAYA_AI=off)." };
+  if (aiStatusCache.value && Date.now() - aiStatusCache.checkedAt < (aiStatusCache.value.available ? 10_000 : 3000)) return aiStatusCache.value;
   let value;
   try {
     const ollamaResponse = await fetch(`${OLLAMA_URL}/api/tags`, { signal: AbortSignal.timeout(2000) });
     if (!ollamaResponse.ok) throw new Error(`HTTP ${ollamaResponse.status}`);
     const data = await ollamaResponse.json();
-    const models = Array.isArray(data.models) ? data.models : [];
-    const hasModel = models.some((item) => item.name === MODEL || item.model === MODEL);
-    value = hasModel
-      ? { available: true, setUp: true, model: MODEL, message: "Ready" }
-      : { available: false, setUp: true, model: MODEL, message: `The AI model ${MODEL} is still downloading or not installed yet. With Docker it downloads automatically; otherwise run “ollama pull ${MODEL}”.` };
+    const names = (Array.isArray(data.models) ? data.models : []).flatMap((item) => [item.name, item.model]);
+    const model = (MODEL === "auto" ? AUTO_MODELS : [MODEL]).find((name) => names.includes(name));
+    if (model) activeModel = model;
+    value = model
+      ? { available: true, setUp: true, model, message: "Ready" }
+      : { available: false, setUp: true, model: activeModel, message: `The AI model ${activeModel} is still downloading or not installed yet. With Docker it downloads automatically; otherwise run “ollama pull ${activeModel}”.` };
   } catch {
-    value = { available: false, setUp: false, model: MODEL, message: AI_NOT_SET_UP };
+    value = { available: false, setUp: false, model: activeModel, message: AI_NOT_SET_UP };
+  }
+  if (!value.available) {
+    const setup = await aiSetup();
+    if (setup) value = { available: false, setUp: true, gettingReady: true, phase: setup.phase, percent: setup.percent, model: setup.model || activeModel, message: `The AI is getting ready${setup.percent ? ` (${setup.percent}%)` : ""}. Reminders and SOS already work.` };
   }
   aiStatusCache = { checkedAt: Date.now(), value };
   return value;
@@ -490,7 +515,7 @@ async function askOllama(language, user, messages, { searchResults = [], health 
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        model: MODEL,
+        model: activeModel,
         messages: [
           { role: "system", content: answers.systemPrompt(language, user.name, { search: searchResults.length > 0, health, liveUnavailable, forTranslation }) },
           ...(searchResults.length ? [{ role: "system", content: answers.formatSearchResults(searchResults) + (health ? `
@@ -615,10 +640,48 @@ async function handleChat(request, response, user) {
   let search = "not-needed"; // "ok" | "not-set" | "failed"
   const searchText = [];
   const live = integrations.needsWebSearch(latest) || (english !== null && integrations.needsWebSearch(english));
-  if (integrations.shouldSearch(latest)) {
-    if (!integrations.isSearchConfigured()) {
-      search = "not-set";
-    } else {
+  const started = Date.now();
+  let freeFacts = false;
+  if (!integrations.isSearchConfigured() && integrations.shouldSearch(latest)) {
+    search = "not-set";
+    // Free sources without a key. Weather is a fixed sentence with measured numbers: no AI, in either language.
+    if (freeSources.isWeatherQuestion(latest) || (english && freeSources.isWeatherQuestion(english))) {
+      let weather = null;
+      try {
+        weather = await freeSources.weatherAnswer(latest, { language, english: english || "" });
+      } catch (error) {
+        console.warn(`Weather: ${error.message}`);
+      }
+      sendJson(response, 200, {
+        reply: weather ? weather.reply : answers.TEXT[language].weatherFailed,
+        sources: weather ? weather.sources : [],
+        path: weather ? "weather" : "weather-failed",
+        language,
+        ...(weather ? {} : { notice: "weather-failed" }),
+        timings: { ...timings, searchMs: Date.now() - started },
+      });
+      return;
+    }
+    // Other live information is never guessed.
+    if (live && !freeSources.isHowTo(latest) && !(english && freeSources.isHowTo(english))) {
+      sendJson(response, 200, { reply: answers.TEXT[language].liveNeedsKey, notice: "live-needs-key", sources: [], path: "live-needs-key", language, search, timings });
+      return;
+    }
+    const factText = english || (language === "en" ? latest : "");
+    if (factText) {
+      try {
+        searchResults = await freeSources.wikipediaFacts(factText);
+      } catch (error) {
+        console.warn(`Wikipedia: ${error.message}`);
+      }
+      timings.searchMs = Date.now() - started;
+      if (searchResults.length) {
+        search = "ok";
+        freeFacts = true;
+      }
+    }
+  } else if (integrations.shouldSearch(latest)) {
+    {
       const find = async (text, resultLanguage) => {
         const query = text.slice(0, 500);
         searchText.push(query);
@@ -629,7 +692,6 @@ async function handleChat(request, response, user) {
           return [];
         }
       };
-      const started = Date.now();
       searchResults = await find(english || latest, english ? "en" : language);
       if (english && english !== latest && (searchResults.length < 2 || integrations.prefersTeluguResults(latest))) {
         const local = await find(latest, "te");
@@ -645,14 +707,14 @@ async function handleChat(request, response, user) {
   const aiReply = await askOllama("en", user, workMessages, { searchResults, health, liveUnavailable: live && search !== "ok", forTranslation: language === "te" });
   timings.aiMs = Date.now() - aiStarted;
   const sources = searchResults.map(({ title, link }) => ({ title, link }));
-  const extra = () => ({ ...(translation ? { translation } : {}), ...(translation && translator ? { translator } : {}), ...(search === "ok" ? { searchText } : {}), timings });
+  const extra = () => ({ ...(translation ? { translation } : {}), ...(translation && translator ? { translator } : {}), ...(search === "ok" && searchText.length ? { searchText } : {}), timings });
   if (aiReply) {
     const mayBeOutdated = search === "not-set" || search === "failed";
     const reply = await finish(aiReply, { health, mayBeOutdated, moneySecret });
     sendJson(response, 200, {
       reply,
       sources: search === "ok" ? sources : [],
-      path: search === "ok" ? "search+ai" : "ai",
+      path: freeFacts ? "wikipedia+ai" : search === "ok" ? "search+ai" : "ai",
       language,
       ...(mayBeOutdated ? { search } : {}),
       ...extra(),
@@ -665,11 +727,16 @@ async function handleChat(request, response, user) {
   if (fromSnippets) {
     // Without a translation these are the web pages' own words, already inside the fixed Telugu lines.
     const reply = english ? await finish(fromSnippets, { health, moneySecret, snippets: true }) : answers.withNotes(fromSnippets, language, { health, moneySecret });
-    sendJson(response, 200, { reply, sources, path: "search-only", language, ...extra() });
+    sendJson(response, 200, { reply, sources, path: freeFacts ? "wikipedia-only" : "search-only", language, ...extra() });
     return;
   }
 
-  // 4. Nothing worked: a polite message (kept out of the conversation history by the app).
+  // 4. The AI is still being downloaded, or nothing worked: a polite message (kept out of the conversation history).
+  const ai = await aiStatus();
+  if (ai.gettingReady) {
+    sendJson(response, 200, { reply: answers.TEXT[language].gettingReady(ai.percent), notice: "ai-getting-ready", sources: [], path: "ai-getting-ready", language });
+    return;
+  }
   sendJson(response, 200, { reply: answers.TEXT[language].cannotAnswer, notice: "unavailable", sources: [], path: "unavailable", language, ...(search !== "not-needed" ? { search } : {}) });
 }
 
@@ -787,11 +854,11 @@ server.listen(PORT, HOST, async () => {
   const [voice, ai] = await Promise.all([tts.refreshHealth({ force: true }), aiStatus()]);
   const voiceList = voice.providers.map((provider) => `${provider.label}${provider.available === false ? " (not reachable)" : ""}`);
   console.log(`Voice: ${[...voiceList, ...(voice.browserFallback ? ["browser speech"] : [])].join(" -> ") || "none"}`);
-  console.log(`AI chat (${MODEL} at ${OLLAMA_URL}): ${ai.available ? "ready" : ai.setUp ? "model not downloaded yet" : "not set up"}`);
-  console.log(`Web search: ${integrations.isSearchConfigured() ? "ready" : "search key not set"}`);
+  console.log(`AI chat (${ai.off ? "off" : activeModel} at ${OLLAMA_URL}): ${ai.available ? "ready" : ai.off ? "switched off" : ai.gettingReady ? "getting ready" : ai.setUp ? "model not downloaded yet" : "not set up"}`);
+  console.log(`Web search: ${integrations.isSearchConfigured() ? "ready" : "search key not set (weather from Open-Meteo, facts from Wikipedia)"}`);
   // Load the AI model into memory now, so the first question does not wait for it.
   if (ai.available) {
-    fetch(`${OLLAMA_URL}/api/generate`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ model: MODEL, keep_alive: "2h" }), signal: AbortSignal.timeout(120_000) })
+    fetch(`${OLLAMA_URL}/api/generate`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ model: activeModel, keep_alive: "2h" }), signal: AbortSignal.timeout(120_000) })
       .then((response) => response.arrayBuffer()).catch(() => {});
   }
   if (!["127.0.0.1", "::1", "localhost"].includes(HOST)) {

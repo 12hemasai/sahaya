@@ -1693,3 +1693,5 @@ body.high-contrast .user-message { background: #0b1830; }
   .sos-location { margin: 8px 0; }
   .sos-emergency { display: none; } /* the Call 112 button is right there */
 }
+.ai-banner { max-width: 520px; margin: 10px 0 0; padding: 10px 16px; border: 2px solid #c6a15b; border-radius: 16px; color: #4a3710; background: #fdf3da; font-size: 18px; font-weight: 800; line-height: 1.5; }
+.ai-banner[hidden] { display: none; }

@@ -12,19 +12,16 @@ Open <http://localhost:4173>, or `http://<this computer's IP>:4173` from another
 
 | Profile | Starts | Without it |
 |---|---|---|
-| *(none)* | The SAHAYA app | Everything core works: sign-in, reminders, alerts, SOS, and the recorded Lalitha clips |
+| *(none)* | The SAHAYA app, and the AI (Ollama) in the background | Sign-in, reminders, alerts, SOS, the recorded Lalitha clips and live weather work at once; open questions work when the AI has downloaded. `SAHAYA_AI=off` or `docker compose up app` skips the AI |
 | `voice` | `tts`: Indic Parler-TTS, the Lalitha voice (needs `HF_TOKEN`, see README) | Fixed phrases play from clips; other replies are shown as text |
-| `ai` | `ollama` plus a one-time model download (`OLLAMA_MODEL`, default `qwen3:1.7b`) | Open questions get a polite message offering reminders and SOS |
 
 ```sh
 docker compose --profile voice up
-docker compose --profile ai up
-docker compose --profile voice --profile ai up
 ```
 
-Ollama is not published to the host. The voice service is published on 127.0.0.1:8001 only, so `npm start` on the same computer can use it. The first `voice` start downloads several GB of model files, and the first `ai` start downloads the chat model. The app stays usable while they download.
+Ollama is not published to the host. The voice service is published on 127.0.0.1:8001 only, so `npm start` on the same computer can use it. The first `voice` start downloads several GB of model files, and the first plain start downloads Ollama and the chat model in the background. The app stays usable while they download.
 
-Without `SERPAPI_API_KEY`, the AI answers questions about current events alone, without inventing today's data, and adds a note.
+Without `SERPAPI_API_KEY`, weather comes from Open-Meteo and facts from Wikipedia; prices and news get an honest "can't check" line.
 
 ## How VANI's voice is chosen
 

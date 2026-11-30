@@ -2,38 +2,52 @@
 
 SAHAYA is a voice companion for older adults in India. Its assistant, **VANI**, helps with medicine reminders, everyday phone questions and emergencies. It opens in **Telugu**, with an English switch, including mixed Telugu-English speech such as "8 ki BP tablet gurthu cheyyi".
 
-## Run in one command
+## Quick start for judges
+
+### Level 1: everything below works with no keys and no `.env`
 
 ```sh
 docker compose up
 ```
 
-Then open **<http://localhost:4173>**.
+Open **<http://localhost:4173>** and tap **Try Demo** (డెమో చూడండి).
 
-No `.env` file and no API keys are needed. Your data (the SQLite database) is kept in the `sahaya-data` Docker volume, so it survives restarts and rebuilds. From another device on the same network, open `http://<this computer's IP>:4173`.
+| | |
+|---|---|
+| Works at once | Telugu and English screens, voice commands, reminders, SOS (call, SMS, WhatsApp, 112), recorded Lalitha phrases, and **live weather** ("ఈరోజు విజయవాడ వాతావరణం ఎలా ఉంది?") from [Open-Meteo](https://open-meteo.com/) |
+| Works after the AI is ready | **Any question** ("Who was APJ Abdul Kalam?", "How do I send a photo on WhatsApp?"), with facts from Wikipedia and the link shown. The home screen shows the download progress until then |
+| Not without a search key | Today's prices and news: VANI says honestly that it can't check them |
+| First-start download | About 0.1 GB for the app (then it starts), and in the background about 1.7 GB for Ollama plus the model: 2.5 GB (`qwen3:4b-instruct`) or 1.4 GB (`qwen3:1.7b`). Later starts download nothing |
+| First-start time | App: under a minute after the small download. AI: depends on the connection; about 4 GB at 2 MB/s is roughly 35 minutes |
+| Memory | Docker with 7 GB or more (a 16 GB laptop) uses `qwen3:4b-instruct`, about 3.5 GB. With less free memory it uses `qwen3:1.7b`, about 2 GB |
+| Disk | About 6 GB |
+
+Telugu questions are answered in English after a fixed Telugu line, because the Telugu translator needs a Hugging Face token (Level 2). Weather is in Telugu without it.
+
+**Low-memory computer, or no large download?** `docker compose up app` starts only the app. `SAHAYA_AI=off docker compose up` (or `SAHAYA_AI=off` in `.env`) keeps the AI container from downloading anything. Everything except open questions still works.
+
+Your data (the SQLite database) is kept in the `sahaya-data` Docker volume. To remove everything, including the AI: `docker compose down -v`. From another device on the same network, open `http://<this computer's IP>:4173`.
 
 > **Windows:** Docker Desktop needs WSL2. If it says "Virtual Machine Platform not enabled", run `wsl --install` in an administrator terminal, restart the computer, then open Docker Desktop once before `docker compose up`.
 
-### Optional voice and AI (Compose profiles)
-
-The heavy services are **not started by default**:
+### Level 2: Telugu answers and the Lalitha voice for every reply (free Hugging Face token)
 
 ```sh
-docker compose --profile voice up              # + Lalitha voice for every reply: Indic Parler-TTS (several GB, needs HF_TOKEN)
-docker compose --profile ai up                 # + AI chat: Ollama, downloads qwen3:1.7b once
-docker compose --profile voice --profile ai up # both
+docker compose --profile voice up
 ```
 
-Without them, nothing breaks:
+The voice model [ai4bharat/indic-parler-tts](https://huggingface.co/ai4bharat/indic-parler-tts) and the translation models [indictrans2-indic-en-dist-200M](https://huggingface.co/ai4bharat/indictrans2-indic-en-dist-200M) and [indictrans2-en-indic-dist-200M](https://huggingface.co/ai4bharat/indictrans2-en-indic-dist-200M) are gated: accept the terms of all three on Hugging Face, then put a read token in `.env` as `HF_TOKEN`. About 9 GB more to download, and 16 GB of RAM. Without the translation models the voice still works.
+
+### Level 3: live prices and news
+
+Put a [SerpAPI](https://serpapi.com) key in `.env` as `SERPAPI_API_KEY`. Search then comes first for every factual question.
 
 | Feature | Without the optional part |
 |---|---|
 | Fixed phrases | Recorded Lalitha clips in `public/audio/` play, with no services or keys |
 | Other replies (`voice` profile) | Shown as text. The browser's own voice is off unless `SAHAYA_ALLOW_BROWSER_TTS=true` |
-| Open questions (`ai` profile) | A polite message that offers reminders and SOS |
-| Current events (`SERPAPI_API_KEY`) | The AI answers alone, says it cannot check today's information, and adds a note |
-
-The voice model [ai4bharat/indic-parler-tts](https://huggingface.co/ai4bharat/indic-parler-tts) and the translation models [indictrans2-indic-en-dist-200M](https://huggingface.co/ai4bharat/indictrans2-indic-en-dist-200M) and [indictrans2-en-indic-dist-200M](https://huggingface.co/ai4bharat/indictrans2-en-indic-dist-200M) are gated: accept the terms of all three on Hugging Face, then put a read token in `.env` as `HF_TOKEN`. Without the translation models the voice still works.
+| Open questions while the AI downloads, or with it off | A clear message; reminders, SOS and weather work |
+| Today's prices and news (`SERPAPI_API_KEY`) | "I can't check today's prices, news or timings without the search key." Never invented |
 
 See [DEPLOY.md](DEPLOY.md) for HTTPS, public hosting and CPU vs GPU for the voice model.
 
@@ -69,14 +83,16 @@ The microphone uses the browser's speech recognition: `en-IN`, or `te-IN` when t
 Reminder and SOS commands are handled in the app. Everything else goes to `POST /api/chat`:
 
 1. **Telugu question → English** with AI4Bharat IndicTrans2 (free, in the voice service), then Sarvam if it has credits.
-2. **Search** (SerpAPI) with exactly what was said, for every factual question. News, nearby places and thin results also search the original Telugu. Greetings are not searched, video-only pages are dropped, and results are kept for 30 minutes.
+2. **Search** (SerpAPI, when its key is set) with exactly what was said, for every factual question. News, nearby places and thin results also search the original Telugu. Greetings are not searched, video-only pages are dropped, and results are kept for 30 minutes.
+   Without the key: weather from Open-Meteo (fixed sentences with the measured numbers, no AI), facts from English Wikipedia, and an honest line for prices and news. Both are kept for 30 minutes and give up after 8 seconds.
 3. **Ollama answers in English** in 2–4 short sentences. It never writes Telugu.
 4. **English answer → Telugu.** A translation that loses a number is refused.
 
 | Situation | What VANI does |
 |---|---|
 | No translation available | The English answer, after "ఈ సమాధానం ఇంగ్లీష్‌లో ఉంది." |
-| Search key missing or search failing | Ollama alone, told not to invent today's data, plus a note |
+| Search key set but search failing | Ollama alone, told not to invent today's data, plus a note |
+| AI still downloading | Says so, with the percent |
 | Ollama is down, search worked | Answer built from the search snippets |
 | Both down | Polite message offering reminders and SOS |
 
@@ -98,7 +114,9 @@ All are optional. Copy `.env.example` to `.env` to change them. `.env` is git-ig
 | `SAHAYA_DB_PATH` | `./data/sahaya.sqlite` | SQLite database file |
 | `TRUST_PROXY` | `false` | `true` behind an HTTPS reverse proxy: uses `X-Forwarded-*` headers |
 | `PUBLIC_ORIGIN` | | Public address (e.g. `https://sahaya.example.com`); changes are only accepted from it |
-| `OLLAMA_URL`, `OLLAMA_MODEL` | `http://127.0.0.1:11434`, `qwen3:4b-instruct` (Docker: `qwen3:1.7b`) | AI chat |
+| `OLLAMA_URL`, `OLLAMA_MODEL` | `http://127.0.0.1:11434`, `qwen3:4b-instruct` (Docker: `auto`) | AI chat. `auto` picks the model that fits the memory |
+| `SAHAYA_AI` | `on` | `off` = no AI and no AI download |
+| `WIKIPEDIA_USER_AGENT` | a generic name | Add a contact address if you host SAHAYA publicly ([Wikimedia policy](https://foundation.wikimedia.org/wiki/Policy:Wikimedia_Foundation_User-Agent_Policy)) |
 | `OLLAMA_TIMEOUT_MS`, `SEARCH_TIMEOUT_MS` | `30000`, `10000` | How long to wait for the AI and the search |
 | `LOCAL_TRANSLATE_TIMEOUT_MS`, `SARVAM_TRANSLATE_TIMEOUT_MS` | `25000`, `10000` | How long to wait for each translator |
 | `SERPAPI_API_KEY` | | Web search for current events |
@@ -128,6 +146,7 @@ Generated speech is cached by text and voice, so a phrase is generated only once
 
 - Reminders, history, trusted contact and SOS alerts are stored in SQLite and visible only to the signed-in account. Deleting the account deletes them.
 - Conversation text stays in the browser session and isn't saved to the database. Recent Telugu messages and their English versions are kept in server memory until it restarts, so follow-up questions work. SAHAYA doesn't record or store microphone audio.
+- Without a search key, weather questions send the town's name to Open-Meteo and factual questions send their key words to Wikipedia. Weather data by [Open-Meteo.com](https://open-meteo.com/) (CC BY 4.0, free for non-commercial use; places from GeoNames); Wikipedia text is CC BY-SA.
 - Location is used only during an SOS, only if you allow it, and only to write a map link into your own message. It isn't saved or sent to the SAHAYA server.
 - The browser's speech recognition may send audio to the browser maker (for example Google in Chrome). Sarvam and SerpAPI, when configured, receive the text or audio you send them.
 - The database is **not encrypted at rest**. Don't put real personal information into a public demo.

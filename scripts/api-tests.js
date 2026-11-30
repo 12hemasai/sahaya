@@ -22,6 +22,9 @@ function baseEnv(port, extra = {}) {
     "SARVAM_API_BASE", "SARVAM_TRANSLATE_TIMEOUT_MS", "SAHAYA_ALLOW_BROWSER_TTS", "OLLAMA_MODEL", "OLLAMA_TIMEOUT_MS", "SEARCH_TIMEOUT_MS", "LOCAL_TTS_VOICE"]) if (!(key in extra)) delete env[key];
   // A real Ollama may be running on this computer: unless a test asks for one, point at a closed port.
   if (!("OLLAMA_URL" in extra)) env.OLLAMA_URL = "http://127.0.0.1:4188";
+  // The tests never use the internet: the free sources point at a closed port unless a test fakes them.
+  for (const key of ["OPEN_METEO_GEOCODING_URL", "OPEN_METEO_FORECAST_URL", "WIKIPEDIA_URL"]) if (!(key in extra)) env[key] = "http://127.0.0.1:4188";
+  for (const key of ["SAHAYA_AI", "OLLAMA_STATUS_URL", "FREE_SOURCES_TIMEOUT_MS", "WIKIPEDIA_USER_AGENT"]) if (!(key in extra)) delete env[key];
   return { env, tmp };
 }
 
@@ -221,8 +224,8 @@ async function normalModeTests() {
     await check("Chat with no messages → 400", a.call("POST", "/api/chat", { messages: [] }), 400);
     await check("Chat with no AI and no search → 200 polite \"reminders and SOS\" message", a.call("POST", "/api/chat", { messages: [{ role: "user", content: "Hello VANI" }] }), 200,
       (r) => (r.json?.notice === "unavailable" && r.json.path === "unavailable" && /SOS/.test(r.json.reply)) || JSON.stringify(r.json));
-    await check("Live-info question with no key and no AI → polite Telugu message, search not-set", a.call("POST", "/api/chat", { messages: [{ role: "user", content: "ఈరోజు వాతావరణం ఎలా ఉంది?" }] }), 200,
-      (r) => (r.json?.path === "unavailable" && r.json.search === "not-set" && r.json.language === "te" && /SOS/.test(r.json.reply)) || JSON.stringify(r.json));
+    await check("Weather with no key and no internet → honest Telugu message, nothing invented", a.call("POST", "/api/chat", { messages: [{ role: "user", content: "ఈరోజు వాతావరణం ఎలా ఉంది?" }] }), 200,
+      (r) => (r.json?.path === "weather-failed" && r.json.language === "te" && /చూడలేకపోయాను/.test(r.json.reply) && !/\d/.test(r.json.reply)) || JSON.stringify(r.json));
     await check("Speech with no server voice → 503, no browser fallback", a.call("POST", "/api/voice/speech", { text: "Hello" }), 503,
       (r) => r.json?.fallback === null || JSON.stringify(r.json));
     await check("Integrations report AI not set up and search key not set", a.call("GET", "/api/integrations"), 200,
@@ -350,8 +353,8 @@ async function dockerDefaultsTests() {
       (r) => (r.json?.fallback === null && Date.now() - started < 5000) || `${Date.now() - started} ms ${JSON.stringify(r.json)}`);
     await check("Chat → polite \"reminders and SOS\" message", user.call("POST", "/api/chat", { messages: [{ role: "user", content: "How do I make a video call?" }] }), 200,
       (r) => (r.json?.notice === "unavailable" && r.json.language === "en") || JSON.stringify(r.json));
-    await check("Search question → polite message, search not-set", user.call("POST", "/api/chat", { messages: [{ role: "user", content: "What is the latest news today?" }] }), 200,
-      (r) => (r.json?.path === "unavailable" && r.json.search === "not-set") || JSON.stringify(r.json));
+    await check("News with no key → honest line about the search key", user.call("POST", "/api/chat", { messages: [{ role: "user", content: "What is the latest news today?" }] }), 200,
+      (r) => (r.json?.path === "live-needs-key" && /without the search key/.test(r.json.reply)) || JSON.stringify(r.json));
     await check("Reminders work", user.call("POST", "/api/reminders", { title: "Take BP tablet", medicine: "BP tablet", frequency: "daily", scheduledAt: Date.now() + 3_600_000, timezone: "Asia/Kolkata" }), 201);
     await check("Server is still healthy after all of that", new Client(server.base).call("GET", "/api/health"), 200);
     void speech;
@@ -426,6 +429,99 @@ function startFakeSarvam(port) {
     const questions = [[/వాతావరణ/, "What is the weather today?"], [/షుగర్/, "What should people with diabetes eat?"], [/OTP/, "Can I share my OTP?"], [/తిరుపతి/, "Where is Tirupati?"]];
     send(200, { translated_text: toTelugu ? ["ఇది అనువదించిన జవాబు.", ...(request.input.match(/\d+/g) || [])].join(" ") : (questions.find(([pattern]) => pattern.test(request.input))?.[1] || "How do I send a photo on WhatsApp?") });
   });
+}
+
+// What judges get from "docker compose up": no keys. Weather and facts from fakes of the free sources.
+async function freeSourceTests() {
+  section("No keys: free weather and facts, and the AI getting ready (fakes)");
+  const MODEL = "qwen3:1.7b";
+  const ollama = await startFakeOllama(8902, MODEL);
+  const net = await startFake(8906, (fake, req, body, send) => {
+    const url = new URL(req.url, "http://x");
+    fake.calls.push({ path: url.pathname, query: url.searchParams, agent: req.headers["user-agent"] });
+    if (fake.mode === "error") return send(500, {});
+    if (fake.mode === "slow") return setTimeout(() => send(200, {}), 3000);
+    if (url.pathname === "/geo") return send(200, { results: url.searchParams.get("name") === "Nowhere" ? [] : [{ name: url.searchParams.get("name"), latitude: 16.5, longitude: 80.6 }] });
+    if (url.pathname === "/forecast") return send(200, { current: { temperature_2m: 30.6, relative_humidity_2m: 46, weather_code: 3 }, daily: { weather_code: [3, 61], temperature_2m_max: [31, 29], temperature_2m_min: [20, 19], precipitation_probability_max: [5, 70] } });
+    if (url.pathname === "/w/rest.php/v1/search/page") return send(200, { pages: [{ key: "A._P._J._Abdul_Kalam", title: "A. P. J. Abdul Kalam" }] });
+    if (url.pathname.startsWith("/api/rest_v1/page/summary/")) return send(200, { type: "standard", title: "A. P. J. Abdul Kalam", extract: "Abdul Kalam was an Indian aerospace engineer and president of India." });
+    send(404, {});
+  });
+  const status = await startFake(8907, (fake, req, body, send) => send(200, { phase: "downloading-model", percent: 43.9, model: MODEL }));
+  const free = { OPEN_METEO_GEOCODING_URL: "http://127.0.0.1:8906/geo", OPEN_METEO_FORECAST_URL: "http://127.0.0.1:8906/forecast", WIKIPEDIA_URL: "http://127.0.0.1:8906", FREE_SOURCES_TIMEOUT_MS: "800" };
+  const ask = (client, content, language = "en") => client.call("POST", "/api/chat", { language, messages: [{ role: "user", content }] });
+
+  const server = startServer(4194, { ...free, OLLAMA_URL: "http://127.0.0.1:8902", OLLAMA_MODEL: "auto", OLLAMA_STATUS_URL: "http://127.0.0.1:8907" });
+  try {
+    await server.ready;
+    const user = new Client(server.base);
+    await user.call("POST", "/api/demo-login", {});
+    await check("OLLAMA_MODEL=auto uses the model that is installed", user.call("GET", "/api/health"), 200, (r) => (r.json?.available === true && r.json.model === MODEL) || JSON.stringify(r.json));
+    await check("Weather (English) → measured numbers, Open-Meteo link, AI not used", ask(user, "What is the weather in Hyderabad today?"), 200,
+      (r) => (r.json?.path === "weather" && r.json.reply.startsWith("In Hyderabad it is 31°C now, cloudy.") && r.json.sources[0].link === "https://open-meteo.com/" && ollama.calls.length === 0) || JSON.stringify(r.json));
+    await check("Weather (Telugu) → fixed Telugu sentences, no translation needed", ask(user, "ఈరోజు విజయవాడ వాతావరణం ఎలా ఉంది?", "te"), 200,
+      (r) => (r.json?.path === "weather" && r.json.reply.startsWith("విజయవాడలో ఇప్పుడు 31 డిగ్రీల") && ollama.calls.length === 0) || JSON.stringify(r.json));
+    const before = net.calls.length;
+    await check("Same weather again → from the cache", ask(user, "Hyderabad weather"), 200, (r) => (r.json?.path === "weather" && net.calls.length === before) || JSON.stringify(r.json));
+    await check("Unknown place → honest message", ask(user, "What is the weather in Nowhere?"), 200, (r) => (r.json?.path === "weather-failed" && !/\d/.test(r.json.reply)) || JSON.stringify(r.json));
+    await check("General fact → Wikipedia summary given to the AI, shown as the source", ask(user, "Who was APJ Abdul Kalam?"), 200,
+      (r) => (r.json?.path === "wikipedia+ai" && /wiki\/A\._P\._J\._Abdul_Kalam$/.test(r.json.sources[0].link) && ollama.calls.at(-1).model === MODEL && JSON.stringify(ollama.calls.at(-1).messages).includes("aerospace engineer") && !/may not have/.test(r.json.reply)) || JSON.stringify(r.json));
+    record("Wikipedia is told clearly who is asking", net.calls.some((c) => c.path.includes("summary") && /^SahayaVoiceCompanion/.test(c.agent)), "");
+    await check("Telugu question without translation → English after the fixed Telugu line", ask(user, "వాట్సాప్‌లో ఫోటో ఎలా పంపాలి?", "te"), 200, (r) => r.json?.reply.startsWith("ఈ సమాధానం ఇంగ్లీష్‌లో ఉంది. ") || JSON.stringify(r.json));
+    const aiCalls = ollama.calls.length;
+    await check("Gold price (English and Telugu) → honest line, the AI is not asked", ask(user, "What is the gold price today?"), 200, (r) => (r.json?.path === "live-needs-key" && ollama.calls.length === aiCalls) || JSON.stringify(r.json));
+    await check("…బంగారం ధర ఎంత?", ask(user, "బంగారం ధర ఎంత?", "te"), 200, (r) => (r.json?.path === "live-needs-key" && /సెర్చ్ కీ లేకుండా/.test(r.json.reply) && ollama.calls.length === aiCalls) || JSON.stringify(r.json));
+    ollama.mode = "error";
+    await check("AI down → the Wikipedia text itself", ask(user, "Who was Abdul Kalam?"), 200, (r) => (r.json?.path === "wikipedia-only" && /aerospace engineer/.test(r.json.reply)) || JSON.stringify(r.json));
+    ollama.mode = "ok";
+    for (const mode of ["error", "slow"]) {
+      net.mode = mode;
+      const started = Date.now();
+      await check(`Free sources ${mode} → honest weather message, quickly`, ask(user, mode === "error" ? "weather in Guntur" : "weather in Nellore"), 200, (r) => (r.json?.path === "weather-failed" && Date.now() - started < 2500) || JSON.stringify(r.json));
+    }
+  } catch (error) {
+    record("free-sources run", false, `${error.message}\n${server.log}`);
+  } finally {
+    server.stop();
+    await server.exited;
+  }
+
+  net.mode = "ok";
+  const starting = startServer(4193, { ...free, OLLAMA_MODEL: "auto", OLLAMA_STATUS_URL: "http://127.0.0.1:8907" });
+  try {
+    await starting.ready;
+    const user = new Client(starting.base);
+    await check("While the AI downloads, the app works: register", user.call("POST", "/api/register", { username: `wait-${Date.now().toString(36)}`, password: "Correct horse 123", name: "Wait" }), 201);
+    await check("Health says the AI is getting ready (43%)", user.call("GET", "/api/health"), 200, (r) => (r.json?.status === "ok" && r.json.available === false && r.json.gettingReady === true && r.json.percent === 43) || JSON.stringify(r.json));
+    await check("A question meanwhile → clear Telugu message with the percent", ask(user, "రామాయణం ఎవరు రాశారు?", "te"), 200, (r) => (r.json?.path === "ai-getting-ready" && /సిద్ధమవుతోంది \(43 శాతం/.test(r.json.reply) && /SOS/.test(r.json.reply)) || JSON.stringify(r.json));
+    await check("…and in English", ask(user, "How do I make a video call?"), 200, (r) => /getting ready \(43% downloaded\)/.test(r.json?.reply) || JSON.stringify(r.json));
+    await check("Weather already works", ask(user, "weather in Guntur"), 200, (r) => r.json?.path === "weather" || JSON.stringify(r.json));
+    await check("Reminders already work", user.call("POST", "/api/reminders", { title: "BP tablet", medicine: "BP", frequency: "daily", scheduledAt: Date.now() + 3_600_000, timezone: "Asia/Kolkata" }), 201);
+    await check("SOS already works", user.call("POST", "/api/sos", { source: "button" }), 201);
+  } catch (error) {
+    record("ai-getting-ready run", false, `${error.message}\n${starting.log}`);
+  } finally {
+    starting.stop();
+    await starting.exited;
+  }
+
+  const off = startServer(4198, { ...free, OLLAMA_URL: "http://127.0.0.1:8902", OLLAMA_STATUS_URL: "http://127.0.0.1:8907", SAHAYA_AI: "off" });
+  try {
+    await off.ready;
+    const user = new Client(off.base);
+    await user.call("POST", "/api/demo-login", {});
+    const calls = ollama.calls.length;
+    await check("SAHAYA_AI=off → the AI is never asked; weather still works", ask(user, "How do I make a video call?"), 200, (r) => (r.json?.path === "unavailable" && ollama.calls.length === calls) || JSON.stringify(r.json));
+    await check("…weather", ask(user, "weather in Guntur"), 200, (r) => r.json?.path === "weather" || JSON.stringify(r.json));
+  } catch (error) {
+    record("ai-off run", false, `${error.message}\n${off.log}`);
+  } finally {
+    off.stop();
+    await off.exited;
+    await ollama.close();
+    await net.close();
+    await status.close();
+  }
 }
 
 // The welcome page's Try Demo button, as a browser on localhost and a phone on a tunnel link send it.
@@ -675,8 +771,10 @@ async function chatFallbackTests() {
     const user = new Client(noKey.base);
     await user.call("POST", "/api/demo-login", {});
     const searchesBefore = search.calls.length;
-    await check("SerpAPI unset + live question → Ollama only, with the note; SerpAPI never called", ask(user, "Will it rain tomorrow?", "en"), 200,
-      (r) => (r.json?.path === "ai" && r.json.search === "not-set" && /may not have today’s latest information\.$/.test(r.json.reply) && search.calls.length === searchesBefore) || JSON.stringify(r.json));
+    await check("SerpAPI unset + price question → honest line, never invented; SerpAPI and the AI never called", ask(user, "What is the gold price today?", "en"), 200,
+      (r) => (r.json?.path === "live-needs-key" && !/\d/.test(r.json.reply) && search.calls.length === searchesBefore) || JSON.stringify(r.json));
+    await check("SerpAPI unset + general question → Ollama, with the note", ask(user, "How do I make a video call now?", "en"), 200,
+      (r) => (r.json?.path === "ai" && r.json.search === "not-set" && /may not have today’s latest information\.$/.test(r.json.reply)) || JSON.stringify(r.json));
     await check("Placeholder key PASTE_SERPAPI_KEY_HERE counts as not set", Promise.resolve({ status: 200 }), 200,
       () => /Web search: search key not set/.test(noKey.log) || noKey.log);
     await check("SAHAYA_ALLOW_BROWSER_TTS=true → browser fallback reported", user.call("POST", "/api/voice/speech", { text: "Hello" }), 503,
@@ -722,6 +820,7 @@ async function productionTests() {
   await dockerDefaultsTests();
   await chatFallbackTests();
   await teluguTranslationTests();
+  await freeSourceTests();
   await tryDemoTests();
   await productionTests();
 

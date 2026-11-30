@@ -214,6 +214,8 @@
     chatYou: { en: "You", te: "మీరు" },
     chatVani: { en: "VANI", te: "వాణి" },
     searchedFor: { en: "Searched: {text}", te: "వెతికినది: {text}" },
+    aiGettingReady: { en: "🧠 The AI is downloading and getting ready{percent}. Reminders and SOS already work.", te: "🧠 AI డౌన్‌లోడ్ అవుతూ సిద్ధమవుతోంది{percent}. రిమైండర్లు, SOS ఇప్పుడే పనిచేస్తాయి." },
+    aiReadyNow: { en: "The AI is ready. You can ask anything.", te: "AI సిద్ధంగా ఉంది. ఏదైనా అడగవచ్చు." },
     chatReplay: { en: "Listen again", te: "మళ్లీ వినండి" },
     reminderUpdated: { en: "Done. {title} is now at {time}.", te: "సరే. {title} ఇప్పుడు {time}కి." },
     editNeedTime: { en: "What time should I move it to? Choose it below.", te: "ఏ సమయానికి మార్చాలి? కింద ఎంచుకోండి." },

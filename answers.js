@@ -22,6 +22,9 @@ const TEXT = {
     fromTheWeb: "ఇంటర్నెట్‌లో దొరికిన సమాచారం:",
     seeSources: "పూర్తి వివరాలకు కింది లింకులు చూడండి.",
     answerInEnglish: "ఈ సమాధానం ఇంగ్లీష్‌లో ఉంది.",
+    liveNeedsKey: "సెర్చ్ కీ లేకుండా ఈరోజు ధరలు, వార్తలు, సమయాలు నేను చూడలేను. దయచేసి టీవీ వార్తలు చూడండి లేదా కుటుంబ సభ్యులను అడగండి.",
+    weatherFailed: "క్షమించండి, ఆ ఊరి వాతావరణం ఇప్పుడు చూడలేకపోయాను. ఊరి పేరు చెప్పి మళ్లీ అడగండి.",
+    gettingReady: (percent) => `AI ఇంకా సిద్ధమవుతోంది${percent ? ` (${percent} శాతం డౌన్‌లోడ్ అయింది)` : ""}. కొన్ని నిమిషాల తర్వాత మళ్లీ అడగండి. రిమైండర్లు, SOS, వాతావరణం ఇప్పుడే పనిచేస్తాయి.`,
   },
   en: {
     cannotAnswer: "Sorry, I can’t answer that right now. I can still set reminders for you. In an emergency, press the SOS button.",
@@ -30,6 +33,9 @@ const TEXT = {
     neverShareOtp: "Remember: never share your OTP or PIN with anyone.",
     fromTheWeb: "Here is what I found on the internet:",
     seeSources: "See the links below for the full details.",
+    liveNeedsKey: "I can’t check today’s prices, news or timings without the search key. Please check the TV news or ask a family member.",
+    weatherFailed: "Sorry, I couldn’t get the weather for that place just now. Please say the name of the town and ask again.",
+    gettingReady: (percent) => `The AI is still getting ready${percent ? ` (${percent}% downloaded)` : ""}. Please ask again in a few minutes. Reminders, SOS and the weather already work.`,
   },
 };
 

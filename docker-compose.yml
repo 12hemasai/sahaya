@@ -1,12 +1,10 @@
 # SAHAYA in one command:
 #   docker compose up
 # then open http://localhost:4173. No .env file and no API keys are needed.
+# The app starts at once; AI answers get ready in the background (see "ollama" below).
 #
-# Optional heavy services (not started by default):
-#   docker compose --profile voice up    # + self-hosted natural voice (Indic Parler-TTS, several GB)
-#   docker compose --profile ai up       # + AI chat (Ollama; downloads the model once)
-#   docker compose --profile voice --profile ai up
-# Without them, SAHAYA uses the browser's own voice and says "AI chat is not set up".
+# Optional natural voice (not started by default):
+#   docker compose --profile voice up    # + the Lalitha voice and Telugu translation (several GB, HF_TOKEN)
 #
 # Settings are optional: copy .env.example to .env to change them.
 
@@ -28,7 +26,11 @@ services:
       TTS_CACHE_DIR: /app/data/tts-cache
       LOCAL_TTS_URL: http://tts:8001
       OLLAMA_URL: http://ollama:11434
-      OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen3:1.7b}
+      OLLAMA_STATUS_URL: http://ollama:11435
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-auto}
+      SAHAYA_AI: ${SAHAYA_AI:-on}
+      # Slower computers get more time for an answer than the 30 s used with npm start.
+      OLLAMA_TIMEOUT_MS: ${OLLAMA_TIMEOUT_MS:-60000}
     volumes:
       - sahaya-data:/app/data
 
@@ -52,29 +54,25 @@ services:
     volumes:
       - tts-models:/models
 
-  # --profile ai: Ollama for open-ended questions. Not published to the host.
+  # AI answers (Ollama), in the background: the app starts at once and shows "getting ready" until the
+  # model is there. First start downloads about 1.7 GB (Ollama) and 1.4-2.5 GB (model); both are kept in a
+  # volume. Not published to the host. Low-memory computer: SAHAYA_AI=off, or "docker compose up app".
   ollama:
-    image: ollama/ollama:latest
-    profiles: ["ai"]
-    restart: unless-stopped
-    volumes:
-      - ollama-models:/root/.ollama
-
-  # --profile ai: downloads the chat model once, then exits.
-  ollama-pull:
-    image: ollama/ollama:latest
-    profiles: ["ai"]
-    depends_on:
-      - ollama
-    restart: "no"
+    build: .
+    image: sahaya-app
+    command: ["node", "docker/ai-service.js"]
+    restart: on-failure
+    stop_grace_period: 5s
+    healthcheck:
+      disable: true
     environment:
-      OLLAMA_HOST: http://ollama:11434
-      MODEL: ${OLLAMA_MODEL:-qwen3:1.7b}
-    entrypoint: ["/bin/sh", "-c"]
-    command: ["until ollama list >/dev/null 2>&1; do sleep 2; done; ollama pull \"$$MODEL\""]
+      SAHAYA_AI: ${SAHAYA_AI:-on}
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-auto}
+    volumes:
+      - ollama-data:/ollama
 
 volumes:
   # The SQLite database and the voice cache survive restarts and rebuilds.
   sahaya-data:
   tts-models:
-  ollama-models:
+  ollama-data:

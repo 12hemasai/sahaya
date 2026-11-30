@@ -357,6 +357,7 @@ function applyEnglishLabels() {
     document.querySelector("#accountStatusText").textContent = t("signedInAs", { username: profile.username });
   }
   updateOrbStatus();
+  renderAiBanner();
   document.querySelectorAll(".message-name").forEach((name) => { name.textContent = t(name.dataset.speaker); });
   document.querySelectorAll(".replay-button").forEach((button) => { button.textContent = `🔊 ${t("chatReplay")}`; });
   renderReminders();
@@ -1048,6 +1049,34 @@ async function loadIntegrationStatus() {
   const status = await api("/api/integrations");
   integrationStatus = { ...integrationStatus, ...status };
   renderServiceStatus();
+  watchAi();
+}
+
+// While the AI is being downloaded (first "docker compose up"), the home screen says so and updates itself.
+let aiBannerTimer;
+function renderAiBanner() {
+  const ai = integrationStatus.ai;
+  const banner = document.querySelector("#aiBanner");
+  banner.hidden = !ai?.gettingReady;
+  if (ai?.gettingReady) banner.textContent = t("aiGettingReady", { percent: ai.percent ? ` (${ai.percent}%)` : "" });
+}
+
+function watchAi() {
+  window.clearTimeout(aiBannerTimer);
+  renderAiBanner();
+  if (!profile || !integrationStatus.ai?.gettingReady) return;
+  aiBannerTimer = window.setTimeout(async () => {
+    try {
+      const response = await fetch("/api/health", { headers: { Accept: "application/json" } });
+      const ai = await response.json();
+      integrationStatus = { ...integrationStatus, ai };
+      if (ai.available) {
+        showToast(t("aiReadyNow"));
+        renderServiceStatus();
+      }
+    } catch { /* try again */ }
+    watchAi();
+  }, 5000);
 }
 
 // Profile → "Services": shows plainly which optional parts are set up on this server.
@@ -1064,7 +1093,7 @@ function renderServiceStatus() {
       ? { ok: true, text: "Ready (Sarvam)" }
       : browserRecognition ? { ok: true, text: "Using this browser’s speech recognition" } : { ok: false, text: "Not available in this browser. Use Chrome or Edge, or type instead." }],
     ["AI chat", integrationStatus.ai?.available ? { ok: true, text: `Ready (${integrationStatus.ai.model})` } : { ok: false, text: integrationStatus.ai?.message || "Not set up." }],
-    ["Web search", integrationStatus.search?.configured ? { ok: true, text: "Ready" } : { ok: false, text: "Search key not set." }],
+    ["Web search", integrationStatus.search?.configured ? { ok: true, text: "Ready" } : { ok: false, text: "Search key not set. Weather comes from Open-Meteo and facts from Wikipedia." }],
   ];
   list.replaceChildren(...rows.map(([name, state]) => {
     const item = document.createElement("li");
