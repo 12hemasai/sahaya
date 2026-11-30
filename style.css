@@ -1619,3 +1619,43 @@ body[data-vani-state="error"] .orb-status { color: #8d2b20; background: #fdecea;
 .orb-status:empty { display: none; }
 .scan-panel .composer { display: flex; flex-wrap: wrap; gap: 10px; }
 #scamCheckInput { flex: 1 1 220px; min-width: 0; min-height: 56px; padding: 10px 14px; border: 1px solid #c9d2e2; border-radius: 16px; font-size: 17px; }
+
+/* =========================================================
+   10. CONVERSATION: chat bubbles like a messaging app, large and high contrast
+   ========================================================= */
+.chat-panel { width: min(100%, 720px); padding: 14px; border: 2px solid #c9d2e2; border-radius: 26px; background: #eef2f8; box-shadow: var(--shadow-card); }
+.chat-panel[hidden] { display: none; }
+.chat-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 0 6px 10px; }
+.chat-head h2 { margin: 0; color: var(--navy-deep); font-size: 20px; }
+.chat-head .secondary-button { padding: 0 18px; font-size: 16px; }
+.chat-panel .home-conversation { width: 100%; max-height: max(260px, calc(100dvh - 400px)); overflow-y: auto; display: flex; flex-direction: column; gap: 14px; padding: 4px 4px 8px; overscroll-behavior: contain; }
+.message { max-width: 86%; padding: 12px 18px 14px; border-radius: 22px; overflow-wrap: anywhere; }
+.companion-card { scroll-margin-top: 104px; }
+.message p { margin: 2px 0 0; font-size: 22px; font-weight: 500; line-height: 1.6; white-space: pre-line; }
+.message-name { display: block; font-size: 16px; font-weight: 800; }
+.user-message { align-self: flex-end; border-bottom-right-radius: 6px; color: #ffffff; background: var(--navy); }
+.user-message .message-name { color: var(--gold-soft); text-align: right; }
+.assistant-message { align-self: flex-start; border: 2px solid var(--gold); border-bottom-left-radius: 6px; color: #101a2c; background: #ffffff; }
+.assistant-message .message-name { color: #6b4b12; }
+.live-message { opacity: 0.82; outline: 3px dashed var(--gold); outline-offset: 2px; }
+.loading-message p { color: #4b5870; font-style: italic; }
+.replay-button { min-height: 48px; margin-top: 10px; padding: 0 18px; border: 2px solid var(--navy); border-radius: 999px; color: var(--navy); background: #f4f7fc; cursor: pointer; font: inherit; font-size: 18px; font-weight: 700; }
+.replay-button:focus-visible { outline: 4px solid var(--gold); outline-offset: 3px; }
+.message-sources { margin: 10px 0 0; padding: 8px 0 0; border-top: 1px solid #d5dceb; list-style: none; display: grid; gap: 4px; }
+.message-sources a { display: inline-block; padding: 4px 0; color: #1f4f96; font-size: 16px; line-height: 1.4; }
+/* Once a conversation starts, it gets the space: the greeting and the orb step aside. */
+body.has-chat .home-view { padding-top: 18px; }
+body.has-chat .home-layout { gap: 14px; }
+body.has-chat .welcome-copy, body.has-chat .voice-orb, body.has-chat .microphone-help { display: none; }
+body.has-chat .companion-card { padding: 14px 18px; }
+body.has-chat .talk-button { margin-top: 0; }
+:root.simple-mode .message p { font-size: 24px; }
+body.high-contrast .assistant-message { border-color: #101a2c; }
+body.high-contrast .user-message { background: #0b1830; }
+@media (max-width: 640px) {
+  .chat-panel { padding: 10px; border-radius: 22px; }
+  .chat-panel .home-conversation { max-height: max(260px, calc(100dvh - 350px)); }
+  .companion-card { scroll-margin-top: 8px; }
+  .message { max-width: 92%; padding: 10px 14px 12px; }
+  .chat-head .secondary-button { padding: 0 14px; font-size: 15px; }
+}

@@ -357,6 +357,8 @@ function applyEnglishLabels() {
     document.querySelector("#accountStatusText").textContent = t("signedInAs", { username: profile.username });
   }
   updateOrbStatus();
+  document.querySelectorAll(".message-name").forEach((name) => { name.textContent = t(name.dataset.speaker); });
+  document.querySelectorAll(".replay-button").forEach((button) => { button.textContent = `🔊 ${t("chatReplay")}`; });
   renderReminders();
   updateWelcomeVoiceControls();
   if (!document.querySelector("#registrationQuestions")?.hidden) updateRegistrationQuestion();
@@ -542,8 +544,8 @@ function voiceUnavailableNotice() {
 // When the voice is slow or down, the reply stays on screen and the status line says the voice is loading.
 // `preferredPhrase` names a fixed phrase whose clip may be played instead (the generic greeting
 // instead of a greeting that includes the person's name).
-async function speak(text, { preferredPhrase = "", lang = I18n.speechLocale } = {}) {
-  if (profile?.preferences?.voiceEnabled === false) return;
+async function speak(text, { preferredPhrase = "", lang = I18n.speechLocale, force = false } = {}) {
+  if (profile?.preferences?.voiceEnabled === false && !force) return; // force: the person tapped replay
   const cleanText = String(text || "").trim();
   if (!cleanText) return;
 
@@ -650,13 +652,64 @@ function updateSafetyBanner(text) {
   }
 }
 
+// The conversation is kept on this page only: a refresh or "New conversation" clears it.
+let conversationId = 0;
+
+function scrollConversation() {
+  elements.conversation.scrollTop = elements.conversation.scrollHeight;
+  // Keep the talk button and the status line on screen, with the conversation right below them.
+  if (document.body.classList.contains("has-chat") && document.querySelector("#homeView")?.classList.contains("is-active")) {
+    document.querySelector(".companion-card").scrollIntoView({ block: "start", behavior: "smooth" });
+  }
+}
+
+function startNewConversation() {
+  conversationId += 1;
+  stopSpeaking();
+  conversation.splice(0, conversation.length);
+  elements.conversation.replaceChildren();
+  elements.safetyAlertBanner.hidden = true;
+  document.querySelector("#chatPanel").hidden = true;
+  document.body.classList.remove("has-chat");
+}
+
+// The person's words, shown live while they are still speaking.
+function showLiveWords(text) {
+  let bubble = elements.conversation.querySelector(".live-message");
+  if (!text) {
+    bubble?.remove();
+    return;
+  }
+  if (!bubble) {
+    bubble = addMessage("user", text);
+    bubble.classList.add("live-message");
+  }
+  bubble.querySelector("p").textContent = text;
+  scrollConversation();
+}
+
+// A chat bubble: the person's words on the right ("మీరు"), VANI's on the left ("వాణి") with a replay button.
 function addMessage(role, text, { loading = false, sources = [] } = {}) {
   const article = document.createElement("article");
   article.className = `message ${role === "user" ? "user-message" : "assistant-message"}${loading ? " loading-message" : ""}`;
   if (loading) article.dataset.loading = "true";
+  const name = document.createElement("span");
+  name.className = "message-name";
+  name.dataset.speaker = role === "user" ? "chatYou" : "chatVani";
+  name.textContent = t(name.dataset.speaker);
   const paragraph = document.createElement("p");
   paragraph.textContent = text;
-  article.append(paragraph);
+  article.append(name, paragraph);
+  document.querySelector("#chatPanel").hidden = false;
+  if (role === "user") document.body.classList.add("has-chat");
+  if (role !== "user" && !loading) {
+    const replay = document.createElement("button");
+    replay.type = "button";
+    replay.className = "replay-button";
+    replay.textContent = `🔊 ${t("chatReplay")}`;
+    replay.addEventListener("click", () => void speak(paragraph.textContent, { force: true }));
+    article.append(replay);
+  }
   if (sources.length) {
     const list = document.createElement("ul");
     list.className = "message-sources";
@@ -676,7 +729,7 @@ function addMessage(role, text, { loading = false, sources = [] } = {}) {
     if (list.childElementCount) article.append(list);
   }
   elements.conversation.append(article);
-  elements.conversation.scrollTop = elements.conversation.scrollHeight;
+  scrollConversation();
   return article;
 }
 
@@ -995,8 +1048,7 @@ function clearAppData() {
   reminderHistory = [];
   dueQueue = [];
   currentDueReminder = null;
-  conversation.splice(0, conversation.length);
-  elements.conversation.replaceChildren();
+  startNewConversation();
   elements.reminderList.replaceChildren();
   elements.reminderHistory.replaceChildren();
   elements.safetyAlertBanner.hidden = true;
@@ -1094,6 +1146,7 @@ async function triggerSos(source = "button") {
   elements.sosCallButton.hidden = !phone;
   elements.sosCallButton.href = phone ? `tel:${phone}` : "#";
   elements.sosCallName.textContent = contact ? contact.name : "";
+  addMessage("assistant", t("sosSpoken")); // also in the conversation
   if (!elements.sosDialog.open) elements.sosDialog.showModal();
   document.body.classList.add("sos-active");
   playChime();
@@ -1185,13 +1238,20 @@ function listenOnceWithBrowser() {
   const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
   const recognition = new Recognition();
   recognition.lang = I18n.speechLocale; // te-IN when the Telugu switch is on
-  recognition.interimResults = false;
+  recognition.interimResults = true; // the words appear while the person is still speaking
   recognition.continuous = false;
   recognition.maxAlternatives = 1;
   let fatalError = "";
   let nothingHeard = false;
   let understood = false;
   let aborted = false;
+  let heardSoFar = "";
+  const send = (words) => {
+    understood = true;
+    nothingHeardCount = 0;
+    showLiveWords("");
+    void sendMessage(words);
+  };
   // The browser may be waiting for "Allow": say so instead of looking frozen.
   const startTimer = window.setTimeout(() => { if (browserRecognition === recognition) showToast(t("micAllow")); }, 3500);
   recognition.onstart = () => {
@@ -1199,11 +1259,15 @@ function listenOnceWithBrowser() {
     if (!isSpeakingNow()) setVaniState("listening");
   };
   recognition.onresult = (event) => {
-    const transcript = event.results?.[0]?.[0]?.transcript || "";
-    if (!transcript.trim()) return;
-    understood = true;
-    nothingHeardCount = 0;
-    void sendMessage(transcript);
+    const parts = Array.from(event.results || []);
+    const transcript = parts.map((part) => part[0]?.transcript || "").join(" ").replace(/\s+/g, " ").trim();
+    if (!transcript || understood) return;
+    heardSoFar = transcript;
+    if (!parts.every((part) => part.isFinal !== false)) {
+      showLiveWords(transcript);
+      return;
+    }
+    send(transcript);
   };
   recognition.onnomatch = () => { nothingHeard = true; };
   recognition.onerror = (event) => {
@@ -1217,6 +1281,9 @@ function listenOnceWithBrowser() {
   recognition.onend = () => {
     window.clearTimeout(startTimer);
     if (browserRecognition === recognition) browserRecognition = null;
+    // It ended before confirming the last words: use what was already shown on screen.
+    if (!understood && heardSoFar && !fatalError && !recognition.pausedByVani) send(heardSoFar);
+    else if (!understood) showLiveWords("");
     if (fatalError) {
       // This browser's recognition does not work here: use Sarvam if that works, otherwise explain.
       if (fatalError === "micNetwork" || fatalError === "micUnsupported") {
@@ -1282,6 +1349,18 @@ function startListening() {
 }
 
 // ----- Reminder commands -----
+// A time the way people say it: "రాత్రి 9 గంటలకు", "రేపు ఉదయం 8 గంటల 30 నిమిషాలకు" / "today at 9:00 pm".
+function spokenTime(timestamp, now = new Date()) {
+  const date = new Date(timestamp);
+  const days = Math.round((new Date(date).setHours(0, 0, 0, 0) - new Date(now).setHours(0, 0, 0, 0)) / 86_400_000);
+  const day = days === 0 ? "" : days === 1 ? t("dayTomorrow") : new Intl.DateTimeFormat(I18n.speechLocale, { day: "numeric", month: "long" }).format(date);
+  if (I18n.language !== "te") return `${day || t("dayToday")} at ${formatClock(timestamp)}`;
+  const hour = date.getHours();
+  const part = hour < 4 ? "రాత్రి" : hour < 12 ? "ఉదయం" : hour < 16 ? "మధ్యాహ్నం" : hour < 19 ? "సాయంత్రం" : "రాత్రి";
+  const minutes = date.getMinutes();
+  return `${day ? `${day} ` : ""}${part} ${hour % 12 || 12} ${minutes ? `గంటల ${minutes} నిమిషాలకు` : "గంటలకు"}`;
+}
+
 function formatClock(timestamp) {
   return new Intl.DateTimeFormat(LOCALE, { timeStyle: "short" }).format(new Date(timestamp));
 }
@@ -1337,7 +1416,7 @@ async function handleReminderCommand(command) {
   const openReminders = reminders.filter((item) => ["active", "paused"].includes(item.status));
 
   if (command.type === "list") {
-    navigate("reminders");
+    // The answer appears in the conversation, so the person stays on this screen.
     const endOfToday = new Date();
     endOfToday.setHours(23, 59, 59, 999);
     const sorted = [...active].sort((a, b) => a.nextAt - b.nextAt);
@@ -1420,6 +1499,7 @@ async function sendMessage(text) {
   const message = text.trim();
   if (!message || requestPending || !profile) return;
   requestPending = true;
+  const id = conversationId;
   stopSpeaking();
   conversation.push({ role: "user", content: message });
   addMessage("user", message);
@@ -1447,6 +1527,7 @@ async function sendMessage(text) {
       method: "POST",
       body: { language: I18n.language, messages: conversation.slice(-12) },
     });
+    if (id !== conversationId) return;
     if (typeof result.reply !== "string" || !result.reply.trim()) throw new Error("The AI returned an empty response.");
     loadingMessage.remove();
     if (result.notice) {
@@ -1461,6 +1542,7 @@ async function sendMessage(text) {
     updateSafetyBanner(result.reply);
     void speak(result.reply);
   } catch (error) {
+    if (id !== conversationId) return;
     loadingMessage.remove();
     conversation.pop();
     addMessage("assistant", t("chatFailed"));
@@ -1468,6 +1550,7 @@ async function sendMessage(text) {
     setVaniState(sarvamListening ? "listening" : "idle");
   } finally {
     requestPending = false;
+    if (id !== conversationId || document.body.dataset.vaniState === "processing") setVaniState(sarvamListening ? "listening" : "idle");
   }
 }
 
@@ -1647,6 +1730,7 @@ function stopContinuousListening() {
     const recognition = browserRecognition;
     browserRecognition = null;
     recognition.onend = null;
+    showLiveWords("");
     try { recognition.abort(); } catch { /* already stopped */ }
   }
   window.clearInterval(audioDetectionTimer);
@@ -1940,6 +2024,7 @@ function bindEvents() {
     button.addEventListener("click", () => void sendMessage(button.dataset.topicPrompt));
   });
 
+  document.querySelector("#newConversationButton").addEventListener("click", startNewConversation);
   document.querySelector("#alertFamilyNowButton").addEventListener("click", () => void shareSelectedConversation());
   document.querySelector("#dismissSafetyBanner").addEventListener("click", () => { elements.safetyAlertBanner.hidden = true; });
   document.querySelector("#checkScamButton").addEventListener("click", () => {
@@ -2004,7 +2089,7 @@ function bindEvents() {
         reply("reminderUpdated", { title: result.reminder.title, time: formatTime(result.reminder.nextAt) });
       } else {
         reminders.push(result.reminder);
-        reply("reminderSaved", { summary: `${result.reminder.title}, ${formatTime(result.reminder.nextAt)}, ${frequencyLabel(result.reminder.frequency)}` });
+        reply("reminderSaved", { title: result.reminder.title, time: spokenTime(result.reminder.nextAt), repeat: result.reminder.frequency === "once" ? "" : `, ${frequencyLabel(result.reminder.frequency)}` });
       }
       reminderEditId = null;
       elements.reminderDialog.close();

@@ -97,6 +97,14 @@
               <p class="microphone-help" id="microphoneHelp">Allow microphone access when prompted.</p>
             </div>
 
+            <section class="chat-panel" id="chatPanel" aria-labelledby="chatTitle" hidden>
+              <div class="chat-head">
+                <h2 id="chatTitle">Conversation</h2>
+                <button class="secondary-button" id="newConversationButton" type="button">New conversation</button>
+              </div>
+              <div class="home-conversation" id="homeConversation" role="log" aria-live="polite"></div>
+            </section>
+
             <button type="button" class="next-reminder-card" id="nextReminderCard" data-view-link="reminders">
               <span class="next-reminder-icon" aria-hidden="true">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -165,8 +173,6 @@
                 <button class="secondary-button" id="dismissSafetyBanner" type="button">Got It</button>
               </div>
             </div>
-
-            <div class="home-conversation" id="homeConversation" aria-live="polite"></div>
 
             <details class="manual-entry" id="manualEntry">
               <summary>Prefer to type your question?</summary>
