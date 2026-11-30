@@ -7,6 +7,11 @@
 //   AI down, search worked     -> an answer built from the search snippets, with the sources
 //   search unset or failing    -> the AI alone, with a note that it may not have today's information
 //   both down                  -> a polite message offering reminders and SOS
+// Telugu questions, when SARVAM_API_KEY is set (small models write good English but poor Telugu):
+//   translate the question to English -> the same flow in English -> translate the answer to Telugu.
+//   Safety lines are never translated: the fixed Telugu ones below are added afterwards.
+//   Question not translated -> the Telugu flow as without Sarvam. Answer not translated -> the English
+//   answer, after a short Telugu line that says so.
 // Pure helpers live here so they can be unit-tested; server.js does the HTTP calls.
 
 const TEXT = {
@@ -17,6 +22,7 @@ const TEXT = {
     neverShareOtp: "గుర్తుంచుకోండి: OTP, PIN ఎవరికీ చెప్పకండి.",
     fromTheWeb: "ఇంటర్నెట్‌లో దొరికిన సమాచారం:",
     seeSources: "పూర్తి వివరాలకు కింది లింకులు చూడండి.",
+    answerInEnglish: "ఈ సమాధానం ఇంగ్లీష్‌లో ఉంది.",
   },
   en: {
     cannotAnswer: "Sorry, I can’t answer that right now. I can still set reminders for you. In an emergency, press the SOS button.",
@@ -50,7 +56,7 @@ function isHealthQuestion(message) {
   return HEALTH.test(String(message || ""));
 }
 
-function systemPrompt(language, userName, { search = false, health = false, liveUnavailable = false } = {}) {
+function systemPrompt(language, userName, { search = false, health = false, liveUnavailable = false, forTranslation = false } = {}) {
   const lines = [
     `You are VANI, a warm, caring and respectful voice companion inside SAHAYA, for older adults in India. The user's name is "${userName}".`,
     language === "te"
@@ -61,6 +67,9 @@ function systemPrompt(language, userName, { search = false, health = false, live
     "SAFETY: Never ask for a PIN, OTP, password or bank details. Receiving money on UPI never needs a PIN or a link, and banks never ask for an OTP.",
     "You are not a doctor or an emergency service. For an emergency, tell them to call 112 or a family member.",
   ];
+  if (forTranslation) {
+    lines.push("The listener is elderly. Your English answer will be translated into Telugu, so use plain words and 2 to 4 short complete sentences, with no idioms, abbreviations or wordplay. Write numbers as digits. Do not greet the user or say their name. Do not tell them to see a doctor; the app adds that line itself.");
+  }
   if (health) {
     lines.push("This is a health question: give only general, everyday information. NEVER give medicine names with doses, amounts, timings or dosing advice, and never tell them to start, stop or change a medicine.");
   }
@@ -130,25 +139,63 @@ function withNotes(reply, language, { health = false, mayBeOutdated = false, mon
 }
 
 // Used when the AI is down but the search worked: the first snippets, then where to read more.
-function answerFromSnippets(results, language) {
-  const words = TEXT[language];
+function snippetText(results) {
   const snippets = results
     .map((item) => sentences(item.snippet).slice(0, 2).join(" "))
     .filter(Boolean)
     .slice(0, 2);
-  if (!snippets.length) return null;
-  return [words.fromTheWeb, ...snippets, words.seeSources].join(" ");
+  return snippets.length ? snippets.join(" ") : null;
+}
+
+function answerFromSnippets(results, language) {
+  const text = snippetText(results);
+  return text ? [TEXT[language].fromTheWeb, text, TEXT[language].seeSources].join(" ") : null;
+}
+
+// Sentences that only say "see your doctor": left out before translating, because the fixed Telugu
+// line is added afterwards. Kept if nothing else would remain.
+function withoutDoctorLine(reply) {
+  const rest = sentences(reply).filter((part) => !/^(?:please |always |but |so |and |it is best to |you should )*(?:consult|talk to|speak (?:to|with)|ask|see|check with|contact|visit)\b[^.]*\bdoctor\b/i.test(part));
+  return rest.length ? rest.join(" ") : reply;
+}
+
+// Telugu question -> English. `translate(text, from, to)` does the call. Null when it cannot be used.
+async function questionToEnglish(question, translate) {
+  try {
+    const english = String(await translate(question, "te-IN", "en-IN") || "").trim();
+    return english && !TELUGU_SCRIPT.test(english) ? english : null;
+  } catch {
+    return null;
+  }
+}
+
+// English answer -> Telugu, with the fixed Telugu notes added after translating (never translated).
+// `snippets` wraps an answer made from search results in the fixed Telugu lines.
+async function answerToTelugu(english, translate, { health = false, mayBeOutdated = false, moneySecret = false, snippets = false } = {}) {
+  const body = health ? withoutDoctorLine(english) : english;
+  let telugu = "";
+  try {
+    telugu = String(await translate(body, "en-IN", "te-IN") || "").replace(/\s+/g, " ").trim();
+  } catch { /* shown in English below */ }
+  const translated = TELUGU_SCRIPT.test(telugu);
+  let reply = translated ? telugu : `${TEXT.te.answerInEnglish} ${body}`;
+  if (!/[.!?।]$/.test(reply)) reply += ".";
+  if (snippets) reply = `${TEXT.te.fromTheWeb} ${reply} ${TEXT.te.seeSources}`;
+  return { reply: withNotes(reply, "te", { health, mayBeOutdated, moneySecret }), translated };
 }
 
 module.exports = {
   TEXT,
   answerFromSnippets,
+  answerToTelugu,
   cleanReply,
   formatSearchResults,
   isHealthQuestion,
   isMoneySecretQuestion,
+  questionToEnglish,
   replyLanguage,
   sentences,
+  snippetText,
   systemPrompt,
   withNotes,
 };

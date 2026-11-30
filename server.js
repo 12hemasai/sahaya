@@ -468,7 +468,7 @@ async function handleHealth(response) {
 }
 
 // Asks Ollama. Returns the cleaned reply, or null when the AI is down, too slow or returns nothing.
-async function askOllama(language, user, messages, { searchResults = [], health = false, liveUnavailable = false } = {}) {
+async function askOllama(language, user, messages, { searchResults = [], health = false, liveUnavailable = false, forTranslation = false } = {}) {
   const ai = await aiStatus();
   if (!ai.available) return null;
   try {
@@ -478,7 +478,7 @@ async function askOllama(language, user, messages, { searchResults = [], health 
       body: JSON.stringify({
         model: MODEL,
         messages: [
-          { role: "system", content: answers.systemPrompt(language, user.name, { search: searchResults.length > 0, health, liveUnavailable }) },
+          { role: "system", content: answers.systemPrompt(language, user.name, { search: searchResults.length > 0, health, liveUnavailable, forTranslation }) },
           ...(searchResults.length ? [{ role: "system", content: answers.formatSearchResults(searchResults) }] : []),
           ...messages,
         ],
@@ -505,6 +505,16 @@ async function askOllama(language, user, messages, { searchResults = [], health 
     console.warn(timedOut ? `Ollama took longer than ${OLLAMA_TIMEOUT_MS / 1000} s.` : `Ollama is not reachable: ${error.message}`);
     return null;
   }
+}
+
+// English versions of Telugu messages already translated in this conversation, so follow-up questions
+// keep their context without translating the whole history again. In memory only, per user, and small.
+const englishOf = new Map();
+function rememberEnglish(userId, telugu, english) {
+  const key = `${userId}\n${telugu}`;
+  englishOf.delete(key);
+  englishOf.set(key, english);
+  if (englishOf.size > 200) englishOf.delete(englishOf.keys().next().value);
 }
 
 // Open questions. Reminder and SOS commands never get here (app.js handles them with reminder-intents.js).
@@ -535,18 +545,53 @@ async function handleChat(request, response, user) {
 
   const latest = messages[messages.length - 1].content;
   const language = answers.replyLanguage(latest, payload.language);
-  const health = answers.isHealthQuestion(latest);
-  const moneySecret = answers.isMoneySecretQuestion(latest);
+
+  // Telugu question and a Sarvam key: work in English and translate the answer back to Telugu.
+  const translate = (text, from, to) => integrations.translateText(text, from, to).catch((error) => {
+    console.warn(`Telugu translation: ${error.message}`); // for example "No credits available."
+    throw error;
+  });
+  let english = null;
+  let translation = "";
+  if (language === "te" && integrations.isSarvamConfigured()) {
+    english = await answers.questionToEnglish(latest, translate);
+    translation = english ? "ok" : "question-failed";
+    if (english) rememberEnglish(user.id, latest, english);
+    else console.warn("The Telugu question could not be translated; answering directly in Telugu.");
+  }
+  const workLanguage = english ? "en" : language;
+  const workMessages = english
+    ? [
+      ...messages.slice(0, -1).flatMap((item) => {
+        const content = /[\u0C00-\u0C7F]/.test(item.content) ? englishOf.get(`${user.id}\n${item.content}`) : item.content;
+        return content ? [{ role: item.role, content }] : [];
+      }),
+      { role: "user", content: english },
+    ]
+    : messages;
+  const health = answers.isHealthQuestion(latest) || (english !== null && answers.isHealthQuestion(english));
+  const moneySecret = answers.isMoneySecretQuestion(latest) || (english !== null && answers.isMoneySecretQuestion(english));
+  // Adds the notes; on the English route it also translates the answer (the notes stay fixed Telugu text).
+  const finish = async (reply, notes) => {
+    if (!english) return answers.withNotes(reply, language, notes);
+    const result = await answers.answerToTelugu(reply, translate, notes);
+    if (!result.translated) {
+      translation = "answer-failed";
+      console.warn("The answer could not be translated; showing it in English.");
+    }
+    rememberEnglish(user.id, result.reply, reply);
+    return result.reply;
+  };
 
   // 1. Live information: search first (about 10 s at most).
   let searchResults = [];
   let search = "not-needed"; // "ok" | "not-set" | "failed"
-  if (integrations.needsWebSearch(latest)) {
+  if (integrations.needsWebSearch(latest) || (english !== null && integrations.needsWebSearch(english))) {
     if (!integrations.isSearchConfigured()) {
       search = "not-set";
     } else {
       try {
-        searchResults = await integrations.searchWeb(latest, language);
+        searchResults = await integrations.searchWeb(english ? english.slice(0, 500) : latest, workLanguage);
         search = searchResults.length ? "ok" : "failed";
       } catch (error) {
         search = "failed";
@@ -556,24 +601,27 @@ async function handleChat(request, response, user) {
   }
 
   // 2. The AI (about 30 s at most), with the search results when there are some.
-  const aiReply = await askOllama(language, user, messages, { searchResults, health, liveUnavailable: search === "not-set" || search === "failed" });
+  const aiReply = await askOllama(workLanguage, user, workMessages, { searchResults, health, liveUnavailable: search === "not-set" || search === "failed", forTranslation: english !== null });
   const sources = searchResults.map(({ title, link }) => ({ title, link }));
   if (aiReply) {
     const mayBeOutdated = search === "not-set" || search === "failed";
+    const reply = await finish(aiReply, { health, mayBeOutdated, moneySecret });
     sendJson(response, 200, {
-      reply: answers.withNotes(aiReply, language, { health, mayBeOutdated, moneySecret }),
+      reply,
       sources: search === "ok" ? sources : [],
       path: search === "ok" ? "search+ai" : "ai",
       language,
       ...(mayBeOutdated ? { search } : {}),
+      ...(translation ? { translation } : {}),
     });
     return;
   }
 
   // 3. AI down but the search worked: answer from the snippets.
-  const fromSnippets = search === "ok" ? answers.answerFromSnippets(searchResults, language) : null;
+  const fromSnippets = search !== "ok" ? null : english ? answers.snippetText(searchResults) : answers.answerFromSnippets(searchResults, language);
   if (fromSnippets) {
-    sendJson(response, 200, { reply: answers.withNotes(fromSnippets, language, { health, moneySecret }), sources, path: "search-only", language });
+    const reply = await finish(fromSnippets, { health, moneySecret, ...(english ? { snippets: true } : {}) });
+    sendJson(response, 200, { reply, sources, path: "search-only", language, ...(translation ? { translation } : {}) });
     return;
   }
 

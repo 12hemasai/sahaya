@@ -2,7 +2,7 @@
 // End-to-end API test for SAHAYA: `npm run test:api`.
 // Starts its own servers on spare ports (4193-4199) with throwaway databases and voice caches,
 // exercises the /api endpoints over real HTTP, then stops the servers. Needs no keys or services:
-// the voice service, Ollama and SerpAPI are replaced by small fakes on ports 8901-8903.
+// the voice service, Ollama, SerpAPI and Sarvam are replaced by small fakes on ports 8901-8904.
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
 const os = require("node:os");
@@ -19,7 +19,7 @@ function baseEnv(port, extra = {}) {
   // Every test server gets its own throwaway database and voice cache, never the project's data/ folder.
   const env = { ...process.env, PORT: String(port), HOST: "127.0.0.1", SAHAYA_DB_PATH: path.join(tmp, "test.sqlite"), TTS_CACHE_DIR: path.join(tmp, "tts-cache"), ...extra };
   for (const key of ["SARVAM_API_KEY", "SERPAPI_API_KEY", "SERPAPI_ENDPOINT", "NODE_ENV", "LOCAL_TTS_URL", "TRUST_PROXY", "PUBLIC_ORIGIN",
-    "SAHAYA_ALLOW_BROWSER_TTS", "OLLAMA_MODEL", "OLLAMA_TIMEOUT_MS", "SEARCH_TIMEOUT_MS", "LOCAL_TTS_VOICE"]) if (!(key in extra)) delete env[key];
+    "SARVAM_API_BASE", "SARVAM_TRANSLATE_TIMEOUT_MS", "SAHAYA_ALLOW_BROWSER_TTS", "OLLAMA_MODEL", "OLLAMA_TIMEOUT_MS", "SEARCH_TIMEOUT_MS", "LOCAL_TTS_VOICE"]) if (!(key in extra)) delete env[key];
   // A real Ollama may be running on this computer: unless a test asks for one, point at a closed port.
   if (!("OLLAMA_URL" in extra)) env.OLLAMA_URL = "http://127.0.0.1:4188";
   return { env, tmp };
@@ -407,6 +407,95 @@ function startFakeSearch(port) {
   });
 }
 
+// Sarvam translation stand-in. mode "ok", "error", "slow", or "answer-error" (only en -> te fails).
+function startFakeSarvam(port) {
+  return startFake(port, (fake, req, body, send) => {
+    if (req.method !== "POST" || req.url !== "/translate") return send(404, {});
+    const request = JSON.parse(body);
+    fake.calls.push(request);
+    const toTelugu = request.target_language_code === "te-IN";
+    if (fake.mode === "error" || (fake.mode === "answer-error" && toTelugu)) return send(500, { error: { message: "translate broke" } });
+    if (fake.mode === "slow") return setTimeout(() => send(200, { translated_text: "too late" }), 3000);
+    const questions = [[/వాతావరణ/, "What is the weather today?"], [/షుగర్/, "What should people with diabetes eat?"], [/OTP/, "Can I share my OTP?"]];
+    send(200, { translated_text: toTelugu ? "ఇది అనువదించిన జవాబు." : (questions.find(([pattern]) => pattern.test(request.input))?.[1] || "How do I send a photo on WhatsApp?") });
+  });
+}
+
+async function teluguTranslationTests() {
+  const MODEL = "qwen3:4b-instruct";
+  const ollama = await startFakeOllama(8902, MODEL);
+  const search = await startFakeSearch(8903);
+  const sarvam = await startFakeSarvam(8904);
+  const DOCTOR = "దయచేసి మీ డాక్టర్‌ను సంప్రదించండి.";
+  const OTP = "గుర్తుంచుకోండి: OTP, PIN ఎవరికీ చెప్పకండి.";
+  section("Telugu through English with Sarvam translation (fakes)");
+  const server = startServer(4194, {
+    OLLAMA_URL: "http://127.0.0.1:8902", OLLAMA_MODEL: MODEL, OLLAMA_TIMEOUT_MS: "1500",
+    SERPAPI_API_KEY: "fake-test-key-123", SERPAPI_ENDPOINT: "http://127.0.0.1:8903/search.json", SEARCH_TIMEOUT_MS: "1000",
+    SARVAM_API_KEY: "fake-sarvam-key-123", SARVAM_API_BASE: "http://127.0.0.1:8904", SARVAM_TRANSLATE_TIMEOUT_MS: "700",
+  });
+  const ask = (client, content, language = "te", earlier = []) => client.call("POST", "/api/chat", { language, messages: [...earlier, { role: "user", content }] });
+  try {
+    await server.ready;
+    const user = new Client(server.base);
+    await user.call("POST", "/api/demo-login", {});
+    const first = await check("Telugu question → English for Ollama → Telugu answer", ask(user, "వాట్సాప్‌లో ఫోటో ఎలా పంపాలి?"), 200, (r) =>
+      (r.json?.path === "ai" && r.json.language === "te" && r.json.translation === "ok" && r.json.reply === "ఇది అనువదించిన జవాబు."
+        && ollama.calls.at(-1).messages.at(-1).content === "How do I send a photo on WhatsApp?" && /everyday English/.test(ollama.calls.at(-1).messages[0].content)) || JSON.stringify(r.json));
+    await check("Follow-up keeps the context in English, with nothing in Telugu sent to Ollama", ask(user, "తర్వాత ఏం చేయాలి?", "te", [{ role: "user", content: "వాట్సాప్‌లో ఫోటో ఎలా పంపాలి?" }, { role: "assistant", content: first?.json?.reply || "x" }]), 200, () =>
+      (ollama.calls.at(-1).messages.length === 4 && !/[ఀ-౿]/.test(JSON.stringify(ollama.calls.at(-1).messages.slice(1)))) || JSON.stringify(ollama.calls.at(-1).messages));
+    await check("Live question → English search, Telugu answer, sources kept", ask(user, "ఈరోజు వాతావరణం ఎలా ఉంది?"), 200, (r) =>
+      (r.json?.path === "search+ai" && r.json.reply === "ఇది అనువదించిన జవాబు." && r.json.sources?.length === 2 && search.calls.at(-1).get("hl") === "en" && search.calls.at(-1).get("q") === "What is the weather today?") || JSON.stringify(r.json));
+    await check("Health question → exact Telugu doctor line, never sent to Sarvam", ask(user, "షుగర్ ఉన్నవాళ్లు ఏం తినాలి?"), 200, (r) =>
+      (r.json?.reply === `ఇది అనువదించిన జవాబు. ${DOCTOR}` && !sarvam.calls.some((c) => /consult|సంప్రదించండి/i.test(c.input)) && !/500 mg/.test(sarvam.calls.at(-1).input)) || JSON.stringify(r.json));
+    await check("OTP question → exact Telugu safety line, never sent to Sarvam", ask(user, "OTP ఎవరికైనా చెప్పవచ్చా?"), 200, (r) =>
+      (r.json?.reply === `ఇది అనువదించిన జవాబు. ${OTP}` && !sarvam.calls.some((c) => c.input.includes("గుర్తుంచుకోండి") || c.input.includes("Remember:"))) || JSON.stringify(r.json));
+    const before = sarvam.calls.length;
+    await check("English question → answered in English, Sarvam not used", ask(user, "How do I make a video call?", "en"), 200, (r) =>
+      (r.json?.language === "en" && !r.json.translation && sarvam.calls.length === before) || JSON.stringify(r.json));
+    ollama.mode = "error";
+    await check("Ollama down + search OK → translated snippets inside fixed Telugu lines", ask(user, "ఈరోజు వాతావరణం ఎలా ఉంది?"), 200, (r) =>
+      (r.json?.path === "search-only" && r.json.reply === "ఇంటర్నెట్‌లో దొరికిన సమాచారం: ఇది అనువదించిన జవాబు. పూర్తి వివరాలకు కింది లింకులు చూడండి." && r.json.sources.length === 2) || JSON.stringify(r.json));
+    search.mode = "error";
+    await check("Ollama and search down → the fixed Telugu message", ask(user, "ఈరోజు వాతావరణం ఎలా ఉంది?"), 200, (r) =>
+      (r.json?.path === "unavailable" && /SOS/.test(r.json.reply) && /రిమైండర్లు/.test(r.json.reply)) || JSON.stringify(r.json));
+    ollama.mode = "ok";
+    search.mode = "ok";
+    sarvam.mode = "answer-error";
+    await check("Answer not translated → English after a Telugu line, safety line still Telugu", ask(user, "OTP ఎవరికైనా చెప్పవచ్చా?"), 200, (r) =>
+      (r.json?.translation === "answer-failed" && r.json.reply.startsWith("ఈ సమాధానం ఇంగ్లీష్‌లో ఉంది. Here is a general answer.") && r.json.reply.endsWith(OTP)) || JSON.stringify(r.json));
+    for (const mode of ["error", "slow"]) {
+      sarvam.mode = mode;
+      const started = Date.now();
+      await check(`Sarvam ${mode} → today's behaviour (Telugu straight from Ollama)`, ask(user, "వాట్సాప్‌లో ఫోటో ఎలా పంపాలి?"), 200, (r) =>
+        (r.json?.path === "ai" && r.json.translation === "question-failed" && r.json.reply === "ఇది సాధారణ సమాధానం. రెండో వాక్యం." && Date.now() - started < 2500) || JSON.stringify(r.json));
+    }
+    record("The Sarvam key never appears in the server log", !server.log.includes("fake-sarvam-key-123"), "");
+  } catch (error) {
+    record("telugu-translation run", false, `${error.message}\n${server.log}`);
+  } finally {
+    server.stop();
+  }
+
+  const noKey = startServer(4198, { OLLAMA_URL: "http://127.0.0.1:8902", OLLAMA_MODEL: MODEL, SARVAM_API_BASE: "http://127.0.0.1:8904" });
+  try {
+    await noKey.ready;
+    const user = new Client(noKey.base);
+    await user.call("POST", "/api/demo-login", {});
+    sarvam.mode = "ok";
+    const before = sarvam.calls.length;
+    await check("No SARVAM_API_KEY → today's behaviour, Sarvam never called", ask(user, "వాట్సాప్‌లో ఫోటో ఎలా పంపాలి?"), 200, (r) =>
+      (r.json?.reply === "ఇది సాధారణ సమాధానం. రెండో వాక్యం." && !r.json.translation && sarvam.calls.length === before) || JSON.stringify(r.json));
+  } catch (error) {
+    record("no-sarvam-key run", false, `${error.message}\n${noKey.log}`);
+  } finally {
+    noKey.stop();
+    await ollama.close();
+    await search.close();
+    await sarvam.close();
+  }
+}
+
 async function chatFallbackTests() {
   const MODEL = "qwen3:4b-instruct";
   const ollama = await startFakeOllama(8902, MODEL);
@@ -524,6 +613,7 @@ async function productionTests() {
   await serverVoiceTests();
   await dockerDefaultsTests();
   await chatFallbackTests();
+  await teluguTranslationTests();
   await productionTests();
 
   const rows = results.filter((r) => !r.section);

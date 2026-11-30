@@ -99,6 +99,19 @@ test("synthesizes English Sarvam audio using the English voice", async () => {
   assert.deepEqual(audio, Buffer.from("wav test bytes"));
 });
 
+test("synthesizes Telugu text with Sarvam as Telugu, with a Telugu voice", async () => {
+  process.env.SARVAM_API_KEY = "private-test-key";
+  delete process.env.SARVAM_TTS_MODEL;
+  let body;
+  await integrations.synthesizeSpeech("బంగారం ధర 13,043 రూపాయలు.", "en-IN", async (_url, options) => {
+    body = JSON.parse(options.body);
+    return new Response(JSON.stringify({ audios: [Buffer.from("wav test bytes").toString("base64")] }), { status: 200 });
+  });
+  assert.equal(body.text, "బంగారం ధర 13,043 రూపాయలు.");
+  assert.equal(body.language_code, "te-IN");
+  assert.equal(body.speaker, "kavitha_te_narration");
+});
+
 test("transcribes supported audio through Sarvam without exposing the key in browser code", async () => {
   process.env.SARVAM_API_KEY = "private-test-key";
   let request;

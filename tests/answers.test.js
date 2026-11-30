@@ -118,3 +118,99 @@ test("without search, a live-information question tells the model it must not in
   assert.match(answers.systemPrompt("te", "Lakshmi", { liveUnavailable: true }), /NO internet access right now\. NEVER guess or invent/);
   assert.doesNotMatch(answers.systemPrompt("te", "Lakshmi"), /NO internet access/);
 });
+
+// ----- Telugu through English (Sarvam translation mocked) -----
+const integrations = require("../integrations");
+
+// Runs "run" with SARVAM_API_KEY set (or removed), then restores it.
+async function withSarvamKey(key, run) {
+  const before = process.env.SARVAM_API_KEY;
+  if (key === null) delete process.env.SARVAM_API_KEY;
+  else process.env.SARVAM_API_KEY = key;
+  try { return await run(); } finally {
+    if (before === undefined) delete process.env.SARVAM_API_KEY;
+    else process.env.SARVAM_API_KEY = before;
+  }
+}
+const sarvamReply = (text) => new Response(JSON.stringify({ request_id: "r", translated_text: text, source_language_code: "en-IN" }), { status: 200 });
+
+test("translateText sends the documented Sarvam request and returns the translation", async () => {
+  await withSarvamKey("private-test-key", async () => {
+    let call;
+    const text = await integrations.translateText("What is the gold price?", "en-IN", "te-IN", async (url, options) => { call = { url, options }; return sarvamReply("బంగారం ధర ఎంత?"); });
+    assert.equal(text, "బంగారం ధర ఎంత?");
+    assert.equal(call.url, "https://api.sarvam.ai/translate");
+    assert.equal(call.options.headers["api-subscription-key"], "private-test-key");
+    assert.deepEqual(JSON.parse(call.options.body), {
+      input: "What is the gold price?", source_language_code: "en-IN", target_language_code: "te-IN",
+      model: "sarvam-translate:v1", mode: "formal", numerals_format: "international",
+    });
+  });
+});
+
+test("long text is split below Sarvam's 2,000 character limit, at sentence ends, and joined again", async () => {
+  const long = Array.from({ length: 120 }, (_, i) => "This is sentence number " + i + ".").join(" ");
+  const pieces = integrations.splitForTranslation(long);
+  assert.ok(pieces.length >= 2);
+  for (const piece of pieces) { assert.ok(piece.length <= 1900); assert.match(piece, /\.$/); }
+  assert.equal(pieces.join(" "), long);
+  assert.equal(integrations.splitForTranslation("x".repeat(4000)).join(""), "x".repeat(4000));
+  await withSarvamKey("private-test-key", async () => {
+    const inputs = [];
+    await integrations.translateText(long, "en-IN", "te-IN", async (_url, options) => { inputs.push(JSON.parse(options.body).input); return sarvamReply("తెలుగు."); });
+    assert.deepEqual(inputs, pieces);
+  });
+});
+
+test("translateText fails cleanly on timeout, errors, empty answers and no key, without exposing the key", async () => {
+  const never = (_url, options) => new Promise((_resolve, reject) => { const alive = setTimeout(() => {}, 5000); options.signal.addEventListener("abort", () => { clearTimeout(alive); reject(options.signal.reason); }); });
+  await withSarvamKey("private-test-key", async () => {
+    await assert.rejects(integrations.translateText("Hi", "en-IN", "te-IN", never, 40), /timed out/);
+    await assert.rejects(integrations.translateText("Hi", "en-IN", "te-IN", async () => { throw new Error("offline"); }), /Could not connect/);
+    await assert.rejects(integrations.translateText("Hi", "en-IN", "te-IN", async () => new Response(JSON.stringify({ error: { message: "quota" } }), { status: 429 })), (error) => /quota/.test(error.message) && !error.message.includes("private-test-key"));
+    await assert.rejects(integrations.translateText("Hi", "en-IN", "te-IN", async () => sarvamReply("")), /did not return/);
+  });
+  await withSarvamKey(null, () => assert.rejects(integrations.translateText("Hi", "en-IN", "te-IN", async () => { throw new Error("must not be called"); }), { statusCode: 503 }));
+});
+
+test("questionToEnglish gives English, or null when Sarvam fails or does not translate", async () => {
+  const calls = [];
+  assert.equal(await answers.questionToEnglish("బంగారం ధర ఎంత?", async (...args) => { calls.push(args); return " What is the gold price? "; }), "What is the gold price?");
+  assert.deepEqual(calls, [["బంగారం ధర ఎంత?", "te-IN", "en-IN"]]);
+  assert.equal(await answers.questionToEnglish("బంగారం", async () => { throw new Error("timed out"); }), null);
+  assert.equal(await answers.questionToEnglish("బంగారం", async () => "బంగారం"), null);
+  assert.equal(await answers.questionToEnglish("బంగారం", async () => ""), null);
+});
+
+test("answerToTelugu: safety lines are never translated and stay exactly as written", async () => {
+  const sent = [];
+  const translate = async (text, from, to) => { sent.push(text); assert.deepEqual([from, to], ["en-IN", "te-IN"]); return "అనువాదం."; };
+  const all = await answers.answerToTelugu("Eat more vegetables. Please consult your doctor.", translate, { health: true, moneySecret: true, mayBeOutdated: true });
+  assert.equal(all.reply, "అనువాదం. దయచేసి మీ డాక్టర్‌ను సంప్రదించండి. గుర్తుంచుకోండి: OTP, PIN ఎవరికీ చెప్పకండి. గమనిక: ఈ సమాధానంలో ఈరోజు తాజా సమాచారం ఉండకపోవచ్చు.");
+  assert.equal(all.translated, true);
+  assert.deepEqual(sent, ["Eat more vegetables."]); // the English doctor line is not sent either
+  // The same fixed lines have recorded Lalitha clips, so the text must match them exactly.
+  const clips = require("../tts-phrases.json").phrases.map((phrase) => phrase.text);
+  for (const key of ["consultDoctor", "neverShareOtp", "mayBeOutdated"]) assert.ok(clips.includes(answers.TEXT.te[key]), key);
+});
+
+test("answerToTelugu: if the answer cannot be translated, English is shown after a Telugu line", async () => {
+  for (const translate of [async () => { throw new Error("timed out"); }, async () => "Still English.", async () => ""]) {
+    const result = await answers.answerToTelugu("Never share it.", translate, { moneySecret: true });
+    assert.equal(result.translated, false);
+    assert.equal(result.reply, "ఈ సమాధానం ఇంగ్లీష్‌లో ఉంది. Never share it. గుర్తుంచుకోండి: OTP, PIN ఎవరికీ చెప్పకండి.");
+  }
+});
+
+test("answerToTelugu keeps an answer that is only a doctor line, and wraps search snippets in fixed Telugu", async () => {
+  const same = [];
+  await answers.answerToTelugu("Please consult your doctor.", async (text) => { same.push(text); return "తెలుగు."; }, { health: true });
+  assert.deepEqual(same, ["Please consult your doctor."]);
+  const snippets = await answers.answerToTelugu("It is 30 degrees.", async () => "30 డిగ్రీలు.", { snippets: true });
+  assert.equal(snippets.reply, answers.TEXT.te.fromTheWeb + " 30 డిగ్రీలు. " + answers.TEXT.te.seeSources);
+});
+
+test("the prompt for answers that will be translated asks for plain, short English for an elderly person", () => {
+  assert.match(answers.systemPrompt("en", "Lakshmi", { forTranslation: true }), /elderly[\s\S]*plain words and 2 to 4 short/);
+  assert.doesNotMatch(answers.systemPrompt("en", "Lakshmi"), /translated into Telugu/);
+});

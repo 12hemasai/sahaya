@@ -1,6 +1,9 @@
 "use strict";
 
-const SARVAM_API_BASE = "https://api.sarvam.ai";
+// SARVAM_API_BASE is only changed by the API tests, which point it at a fake Sarvam server.
+const SARVAM_API_BASE = process.env.SARVAM_API_BASE || "https://api.sarvam.ai";
+const SARVAM_TRANSLATE_MODEL = "sarvam-translate:v1"; // formal style; at most 2,000 characters per request
+const TRANSLATE_MAX_CHARS = 1900;
 // SERPAPI_ENDPOINT is only changed by the API tests, which point it at a fake search server.
 const SERPAPI_ENDPOINT = process.env.SERPAPI_ENDPOINT || "https://serpapi.com/search.json";
 const SEARCH_TIMEOUT_MS = Number.parseInt(process.env.SEARCH_TIMEOUT_MS || "", 10) || 10_000;
@@ -104,12 +107,75 @@ async function searchWeb(query, language = "en", fetchImpl = fetch) {
   });
 }
 
+// Cuts long text into pieces the translate API accepts, at sentence ends (or spaces) where possible.
+function splitForTranslation(text, limit = TRANSLATE_MAX_CHARS) {
+  const pieces = [];
+  let rest = String(text || "").replace(/\s+/g, " ").trim();
+  while (rest.length > limit) {
+    const part = rest.slice(0, limit);
+    const sentenceEnd = Math.max(part.lastIndexOf(". "), part.lastIndexOf("? "), part.lastIndexOf("! "), part.lastIndexOf("। "));
+    const space = part.lastIndexOf(" ");
+    const cut = sentenceEnd > limit / 3 ? sentenceEnd + 1 : space > 0 ? space : limit;
+    pieces.push(rest.slice(0, cut).trim());
+    rest = rest.slice(cut).trim();
+  }
+  if (rest) pieces.push(rest);
+  return pieces;
+}
+
+// Sarvam text translation between te-IN and en-IN (docs.sarvam.ai: POST /translate).
+// The whole text shares one time limit (10 s by default). Throws IntegrationError on any failure.
+async function translateText(text, source, target, fetchImpl = fetch, timeoutMs = Number.parseInt(process.env.SARVAM_TRANSLATE_TIMEOUT_MS || "", 10) || 10_000) {
+  if (!isSarvamConfigured()) throw providerKeyError("Sarvam translation", "SARVAM_API_KEY");
+  const pieces = splitForTranslation(text);
+  if (!pieces.length) throw new IntegrationError("There is no text to translate.", 400);
+  const signal = AbortSignal.timeout(timeoutMs);
+  const translated = [];
+  for (const input of pieces) {
+    let response;
+    try {
+      response = await fetchImpl(`${SARVAM_API_BASE}/translate`, {
+        method: "POST",
+        headers: { "api-subscription-key": process.env.SARVAM_API_KEY.trim(), "Content-Type": "application/json" },
+        body: JSON.stringify({
+          input,
+          source_language_code: source,
+          target_language_code: target,
+          model: SARVAM_TRANSLATE_MODEL,
+          mode: "formal",
+          numerals_format: "international",
+        }),
+        signal,
+      });
+    } catch (error) {
+      throw new IntegrationError(error.name === "TimeoutError" || error.name === "AbortError" ? "Sarvam translation timed out." : "Could not connect to Sarvam translation.");
+    }
+    let payload;
+    try {
+      payload = await readJson(response, "Sarvam translation");
+    } catch (error) {
+      if (signal.aborted) throw new IntegrationError("Sarvam translation timed out.");
+      throw error;
+    }
+    if (typeof payload.translated_text !== "string" || !payload.translated_text.trim()) throw new IntegrationError("Sarvam did not return a translation.");
+    translated.push(payload.translated_text.trim());
+  }
+  return translated.join(" ");
+}
+
+// Sarvam speaks Telugu text with a Telugu voice; everything else keeps the English voice.
+function sarvamVoice(text, env = process.env) {
+  const model = env.SARVAM_TTS_MODEL || "bulbul:v4-flash";
+  if (/[\u0C00-\u0C7F]/.test(text)) return { model, language: "te-IN", speaker: model === "bulbul:v3" ? "kavitha" : "kavitha_te_narration" };
+  return { model, language: ENGLISH_LOCALE, speaker: env.SARVAM_TTS_EN_SPEAKER || "meera" };
+}
+
 async function synthesizeSpeech(text, _language = ENGLISH_LOCALE, fetchImpl = fetch) {
   if (typeof text !== "string" || !text.trim() || text.length > 2500) {
     throw new IntegrationError("Text to speak must be between 1 and 2,500 characters.", 400);
   }
   if (!isSarvamConfigured()) throw providerKeyError("Sarvam voice", "SARVAM_API_KEY");
-  const speaker = process.env.SARVAM_TTS_EN_SPEAKER || "meera";
+  const voice = sarvamVoice(text);
 
   let response;
   try {
@@ -118,9 +184,9 @@ async function synthesizeSpeech(text, _language = ENGLISH_LOCALE, fetchImpl = fe
       headers: { "api-subscription-key": process.env.SARVAM_API_KEY, "Content-Type": "application/json" },
       body: JSON.stringify({
         text: text.trim(),
-        language_code: ENGLISH_LOCALE,
-        model: process.env.SARVAM_TTS_MODEL || "bulbul:v4-flash",
-        speaker,
+        language_code: voice.language,
+        model: voice.model,
+        speaker: voice.speaker,
         pace: 0.88,
         output_audio_codec: "wav",
       }),
@@ -208,6 +274,8 @@ module.exports = {
   isSearchConfigured,
   needsWebSearch,
   searchWeb,
+  splitForTranslation,
   synthesizeSpeech,
   transcribeAudio,
+  translateText,
 };
