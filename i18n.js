@@ -145,8 +145,8 @@
     todayAt: { en: "Today at {time}", te: "ఈరోజు {time}కి" },
     micStop: { en: "Listening (tap to stop)", te: "వింటున్నాను (ఆపడానికి నొక్కండి)" },
     orbIdle: { en: "Tap to start talking", te: "మాట్లాడటానికి నొక్కండి" },
-    orbListening: { en: "Listening… speak now", te: "వింటున్నాను… మాట్లాడండి" },
-    orbProcessing: { en: "VANI is thinking…", te: "వాణి ఆలోచిస్తోంది…" },
+    orbListening: { en: "Listening…", te: "వింటున్నాను…" },
+    orbProcessing: { en: "Thinking…", te: "ఆలోచిస్తున్నాను…" },
     orbSpeaking: { en: "VANI is speaking…", te: "వాణి మాట్లాడుతోంది…" },
     orbVoiceLoading: { en: "VANI’s voice is loading… you can read the answer below", te: "వాణి గొంతు సిద్ధమవుతోంది… సమాధానం కింద చదవండి" },
     thinking: { en: "Thinking…", te: "ఆలోచిస్తున్నాను…" },
@@ -213,7 +213,10 @@
     // Voice input
     micNeedsHttps: { en: "The microphone only works on https:// or http://localhost. You can still type or tap.", te: "మైక్రోఫోన్ https:// లేదా http://localhost లోనే పనిచేస్తుంది. మీరు టైప్ చేయవచ్చు లేదా నొక్కవచ్చు." },
     micUnsupported: { en: "Voice input isn’t available in this browser. Please use Chrome or Edge, or type instead.", te: "ఈ బ్రౌజర్‌లో వాయిస్ ఇన్‌పుట్ లేదు. Chrome లేదా Edge వాడండి, లేదా టైప్ చేయండి." },
-    micDenied: { en: "Microphone permission was denied.", te: "మైక్రోఫోన్ అనుమతి నిరాకరించబడింది." },
+    micDenied: { en: "The microphone is blocked. Allow it in the browser’s address bar, then tap again. You can also type below.", te: "మైక్రోఫోన్‌కు అనుమతి లేదు. బ్రౌజర్ అడ్రస్ బార్‌లో అనుమతించి, మళ్లీ నొక్కండి. కింద టైప్ కూడా చేయవచ్చు." },
+    micNotFound: { en: "No microphone was found. Please connect one, or type below.", te: "మైక్రోఫోన్ కనిపించలేదు. ఒకటి కనెక్ట్ చేయండి, లేదా కింద టైప్ చేయండి." },
+    micNothingHeard: { en: "I didn’t hear anything. Please tap and speak a little louder, or type below.", te: "నాకు ఏమీ వినిపించలేదు. మళ్లీ నొక్కి కొంచెం గట్టిగా మాట్లాడండి, లేదా కింద టైప్ చేయండి." },
+    micAllow: { en: "Please tap “Allow” to let VANI hear you.", te: "వాణి వినడానికి దయచేసి “Allow” నొక్కండి." },
     micNetwork: { en: "Speech recognition needs an internet connection in this browser. You can type instead.", te: "ఈ బ్రౌజర్‌లో మాటలు గుర్తించడానికి ఇంటర్నెట్ కావాలి. మీరు టైప్ చేయవచ్చు." },
     micStopped: { en: "Microphone stopped.", te: "మైక్రోఫోన్ ఆపబడింది." },
     // SOS

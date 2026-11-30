@@ -82,6 +82,10 @@ let lastAlertedReminder = null; // { reminder, at }: what "tablet vesukunna" ref
 let currentSos = null; // { alert, contact } while the family alert is open
 let browserRecognition = null;
 let browserRecognitionRestartTimer;
+let browserSpeechBroken = false; // this browser's recognition cannot be used (for the rest of the session)
+let sarvamSpeechBroken = false; // Sarvam recognition failed, e.g. no credits (for the rest of the session)
+let nothingHeardCount = 0;
+let vaniErrorKey = ""; // the message to show while the state is "error"
 
 // ----- Voice sources, in order: pre-recorded clip → server voice → browser voice (last fallback) -----
 // The greeting includes the person's name; these name-free versions have recorded clips.
@@ -385,7 +389,23 @@ function setVaniState(state) {
 function updateOrbStatus() {
   const state = document.body.dataset.vaniState || "idle";
   const key = { idle: "orbIdle", listening: "orbListening", processing: "orbProcessing", speaking: "orbSpeaking", voiceLoading: "orbVoiceLoading", error: "orbError" }[state] || "orbIdle";
-  elements.orbStatus.textContent = t(key);
+  elements.orbStatus.textContent = t(state === "error" && vaniErrorKey ? vaniErrorKey : key);
+}
+
+// Stops listening and says on screen why, in the chosen language. Typing still works.
+function showMicProblem(key) {
+  stopContinuousListening();
+  vaniErrorKey = key;
+  applyEnglishLabels();
+  setVaniState("error");
+  showToast(t(key));
+}
+
+// VANI must not hear herself: recognition stops while she speaks and restarts afterwards.
+function pauseBrowserRecognition() {
+  if (!browserRecognition) return;
+  browserRecognition.pausedByVani = true;
+  try { browserRecognition.abort(); } catch { /* already stopped */ }
 }
 
 function isSpeakingNow() {
@@ -483,7 +503,10 @@ function playClipToEnd(audioUrl, playbackId) {
     speechAudioUrl = audioUrl;
     const audio = new Audio(audioUrl);
     speechAudio = audio;
-    audio.onplay = () => { if (playbackId === speechPlaybackId) setVaniState("speaking"); };
+    audio.onplay = () => {
+      pauseBrowserRecognition();
+      if (playbackId === speechPlaybackId) setVaniState("speaking");
+    };
     audio.onended = () => resolve();
     audio.onerror = () => reject(new Error("The voice clip could not play."));
     audio.play().catch(reject);
@@ -1166,25 +1189,58 @@ function listenOnceWithBrowser() {
   recognition.continuous = false;
   recognition.maxAlternatives = 1;
   let fatalError = "";
-  recognition.onstart = () => { if (!isSpeakingNow()) setVaniState("listening"); };
+  let nothingHeard = false;
+  let understood = false;
+  let aborted = false;
+  // The browser may be waiting for "Allow": say so instead of looking frozen.
+  const startTimer = window.setTimeout(() => { if (browserRecognition === recognition) showToast(t("micAllow")); }, 3500);
+  recognition.onstart = () => {
+    window.clearTimeout(startTimer);
+    if (!isSpeakingNow()) setVaniState("listening");
+  };
   recognition.onresult = (event) => {
     const transcript = event.results?.[0]?.[0]?.transcript || "";
-    if (transcript.trim()) void sendMessage(transcript);
+    if (!transcript.trim()) return;
+    understood = true;
+    nothingHeardCount = 0;
+    void sendMessage(transcript);
   };
+  recognition.onnomatch = () => { nothingHeard = true; };
   recognition.onerror = (event) => {
-    if (event.error === "not-allowed" || event.error === "service-not-allowed") fatalError = "micDenied";
+    if (event.error === "not-allowed") fatalError = "micDenied";
+    else if (event.error === "audio-capture") fatalError = "micNotFound";
     else if (event.error === "network") fatalError = "micNetwork";
-    else if (event.error === "language-not-supported") fatalError = "micUnsupported";
-    // "no-speech" and "aborted": simply listen again
+    else if (event.error === "service-not-allowed" || event.error === "language-not-supported") fatalError = "micUnsupported";
+    else if (event.error === "no-speech") nothingHeard = true;
+    else if (event.error === "aborted") aborted = true; // simply listen again
   };
   recognition.onend = () => {
+    window.clearTimeout(startTimer);
     if (browserRecognition === recognition) browserRecognition = null;
     if (fatalError) {
-      stopContinuousListening();
-      applyEnglishLabels();
-      setVaniState("error");
-      showToast(t(fatalError));
+      // This browser's recognition does not work here: use Sarvam if that works, otherwise explain.
+      if (fatalError === "micNetwork" || fatalError === "micUnsupported") {
+        browserSpeechBroken = true;
+        if (sarvamSpeechUsable()) {
+          stopContinuousListening();
+          recognitionEnabled = true;
+          void startSarvamListening();
+          return;
+        }
+        browserSpeechBroken = fatalError === "micUnsupported"; // a network problem may pass: try again next time
+      }
+      showMicProblem(fatalError);
       return;
+    }
+    // Chrome can also end after hearing a voice with no words and no error: that must not look frozen.
+    if (!understood && !aborted && !recognition.pausedByVani) nothingHeard = true;
+    if (nothingHeard && recognitionEnabled && sarvamListening) {
+      nothingHeardCount += 1;
+      if (nothingHeardCount >= 3) {
+        showMicProblem("micNothingHeard");
+        return;
+      }
+      showToast(t("micNothingHeard"));
     }
     if (recognitionEnabled && sarvamListening) browserRecognitionRestartTimer = window.setTimeout(listenOnceWithBrowser, 300);
   };
@@ -1196,22 +1252,33 @@ function listenOnceWithBrowser() {
   }
 }
 
-// Starts listening with the best available engine. Sarvam is English-only here, so Telugu uses the browser.
+// Sarvam recognition is only a spare: it needs a key with credits, and here it only understands English.
+function sarvamSpeechUsable() {
+  return Boolean(integrationStatus.speechToText?.configured) && !sarvamSpeechBroken && I18n.language === "en";
+}
+
+// Sarvam failed (no credits, error or timeout): use the browser for the rest of the session.
+function leaveSarvam() {
+  sarvamSpeechBroken = true;
+  stopContinuousListening();
+  if (browserRecognitionSupported() && !browserSpeechBroken) {
+    recognitionEnabled = true;
+    startBrowserListening();
+  } else showMicProblem("micUnsupported");
+}
+
+// Starts listening. The browser's own recognition comes first, in Telugu and in English.
 function startListening() {
   if (!window.isSecureContext) {
     showToast(t("micNeedsHttps"));
     return;
   }
   recognitionEnabled = true;
-  const sarvamReady = integrationStatus.speechToText?.configured;
-  if (sarvamReady && I18n.language === "en") void startSarvamListening();
-  else if (browserRecognitionSupported()) startBrowserListening();
-  else if (sarvamReady) void startSarvamListening();
-  else {
-    recognitionEnabled = false;
-    setVaniState("error");
-    showToast(t("micUnsupported"));
-  }
+  nothingHeardCount = 0;
+  vaniErrorKey = "";
+  if (browserRecognitionSupported() && !browserSpeechBroken) startBrowserListening();
+  else if (sarvamSpeechUsable()) void startSarvamListening();
+  else showMicProblem("micUnsupported");
 }
 
 // ----- Reminder commands -----
@@ -1473,6 +1540,7 @@ async function transcribeSpeechSegment(blob) {
         mimeType: blob.type || "audio/webm",
         language: LOCALE,
       },
+      signal: AbortSignal.timeout(12_000),
     });
     if (result.transcript && result.transcript.trim()) {
       void sendMessage(result.transcript);
@@ -1480,8 +1548,8 @@ async function transcribeSpeechSegment(blob) {
       setVaniState(sarvamListening ? "listening" : "idle");
     }
   } catch (error) {
-    setVaniState(sarvamListening ? "listening" : "error");
-    showToast(error.message);
+    console.warn("Sarvam speech recognition failed, using the browser:", error.message);
+    leaveSarvam();
   }
 }
 
@@ -1548,13 +1616,17 @@ async function startSarvamListening() {
   } catch (error) {
     stopContinuousListening();
     setVaniState("error");
-    showToast(error.name === "NotAllowedError" ? "Microphone permission was denied." : `Microphone issue: ${error.message}`);
+    vaniErrorKey = error.name === "NotAllowedError" ? "micDenied" : error.name === "NotFoundError" ? "micNotFound" : "micUnsupported";
+    updateOrbStatus();
+    showToast(t(vaniErrorKey));
   }
 }
 
 function toggleListening() {
+  // A tap while VANI is speaking means "my turn": she stops and listens.
   if (isSpeakingNow()) {
     stopSpeaking();
+    if (!recognitionEnabled || !sarvamListening) startListening();
     return;
   }
   if (recognitionEnabled && sarvamListening) {
