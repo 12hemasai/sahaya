@@ -18,7 +18,7 @@ Open **<http://localhost:4173>** and tap **Try Demo** (డెమో చూడం
 | Works after the AI is ready | **Any question** ("Who was APJ Abdul Kalam?", "How do I send a photo on WhatsApp?"), with facts from Wikipedia and the link shown. The home screen shows the download progress until then |
 | Not without a search key | Today's prices and news: VANI says honestly that it can't check them |
 | First-start download | About 0.1 GB for the app (then it starts), and in the background about 1.7 GB for Ollama plus the model: 2.5 GB (`qwen3:4b-instruct`) or 1.4 GB (`qwen3:1.7b`). Later starts download nothing |
-| First-start time | App: under a minute after the small download. AI: depends on the connection; about 4 GB at 2 MB/s is roughly 35 minutes |
+| First-start time | App: 8 seconds measured once the small base image is there. AI: 19 minutes measured with `qwen3:1.7b` on a 2–3 MB/s connection; expect roughly 25–30 minutes there for the larger model, and a few minutes on fast internet |
 | Memory | Docker with 7 GB or more (a 16 GB laptop) uses `qwen3:4b-instruct`, about 3.5 GB. With less free memory it uses `qwen3:1.7b`, about 2 GB |
 | Disk | About 6 GB |
 
