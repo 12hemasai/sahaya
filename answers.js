@@ -69,7 +69,7 @@ function systemPrompt(_language, userName, { search = false, health = false, liv
     lines.push("The listener is elderly. Your English answer will be translated into Telugu, so use plain words and 2 to 4 short complete sentences, with no idioms, abbreviations or wordplay. Write numbers as digits. Do not greet the user or say their name. Do not tell them to see a doctor; the app adds that line itself.");
   }
   if (health) {
-    lines.push("This is a health question: give only general, everyday advice that suits Indian families, such as less sugar, less salt and oil, more vegetables, water, daily walking, good sleep, and seeing a doctor. Do not recommend meat, fish, eggs or alcohol, and do not give long food lists or meal plans. NEVER give medicine names with doses, amounts, timings or dosing advice, and never tell them to start, stop or change a medicine.");
+    lines.push("This is a health question: give only general, everyday advice that suits Indian families, such as less sugar, less salt and oil, more vegetables, water, daily walking, good sleep, and seeing a doctor. Do not recommend meat, fish, eggs or alcohol. Never list particular foods, brands or meal plans, even if the web results do: say vegetables, whole grains, dal or fruit in general. NEVER give medicine names with doses, amounts, timings or dosing advice, and never tell them to start, stop or change a medicine.");
   }
   if (liveUnavailable) {
     lines.push("The user is asking for live information (today's weather, prices, news, trains or buses), but you have NO internet access right now. NEVER guess or invent current weather, prices, numbers, times or news. Say in one or two sentences that you cannot check today's information, and suggest the TV news, a family member, or for trains the 139 railway enquiry number.");
@@ -209,7 +209,11 @@ async function answerToTelugu(english, translate, { health = false, mayBeOutdate
   return { reply: withNotes(reply, "te", { health, mayBeOutdated, moneySecret }), translated };
 }
 
+// Repeated after the web results, which small models otherwise copy word for word.
+const HEALTH_REMINDER = "Reminder for this health answer: do not copy food names, food lists, numbers of servings, medicines or doses from the results. Give only general advice in 2 to 4 short sentences, such as less sugar, less salt and oil, more vegetables and whole grains, water, daily walking and good sleep.";
+
 module.exports = {
+  HEALTH_REMINDER,
   TEXT,
   answerFromSnippets,
   answerToTelugu,

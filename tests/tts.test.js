@@ -148,3 +148,32 @@ test("generates a phrase once when it is requested several times at the same mom
   assert.equal(calls.local.length, 1);
   assert.ok(results.every((result) => result.contentType === "audio/mpeg"));
 });
+
+test("the same sentence is generated once and then served from the cache, in memory and on disk", async () => {
+  const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), "sahaya-tts-repeat-"));
+  let calls = 0;
+  const fetchImpl = async () => { calls += 1; return new Response(Buffer.concat([Buffer.from("ID3"), Buffer.alloc(64, 1)]), { status: 200 }); };
+  const env = { LOCAL_TTS_URL: "http://127.0.0.1:8001" };
+  const tts = createTts({ env, fetchImpl, cacheDir });
+  assert.equal((await tts.synthesize("ప్రతిరోజూ నడవండి.")).cached, false);
+  assert.equal((await tts.synthesize("ప్రతిరోజూ  నడవండి.")).cached, true);
+  assert.equal((await createTts({ env, fetchImpl, cacheDir }).synthesize("ప్రతిరోజూ నడవండి.")).cached, true);
+  assert.equal(calls, 1);
+  fs.rmSync(cacheDir, { recursive: true, force: true });
+});
+
+test("a reply replaced by a newer one is cancelled without marking the voice as down", async () => {
+  const bodies = [];
+  let status = 409;
+  const fetchImpl = async (_url, options) => {
+    bodies.push(JSON.parse(options.body));
+    return status === 200 ? new Response(Buffer.concat([Buffer.from("ID3"), Buffer.alloc(64, 1)]), { status: 200 }) : new Response("{}", { status });
+  };
+  const tts = createTts({ env: { LOCAL_TTS_URL: "http://127.0.0.1:8001" }, fetchImpl });
+  await assert.rejects(tts.synthesize("పాత జవాబు.", { session: "page-1234", turn: 3 }), { statusCode: 409 });
+  assert.deepEqual([bodies[0].session, bodies[0].turn], ["page-1234", 3]);
+  status = 200;
+  assert.equal((await tts.synthesize("కొత్త జవాబు.", { session: "page-1234", turn: 4 })).provider, "local");
+  await tts.synthesize("Welcome");
+  assert.equal("session" in bodies[2], false);
+});

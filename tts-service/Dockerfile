@@ -21,7 +21,7 @@ RUN --mount=type=cache,target=/root/.cache/pip pip install --retries 20 --timeou
 # Translation toolkit (IndicTrans2). Installed without its transformers requirement: parler_tts pins 4.46.1.
 RUN --mount=type=cache,target=/root/.cache/pip pip install --retries 20 --timeout 120 sacremoses==0.2.0 indic-nlp-library-itt==0.1.1
 RUN --mount=type=cache,target=/root/.cache/pip pip install --retries 20 --timeout 120 --no-deps indictranstoolkit==1.1.1
-COPY app.py translator.py ./
+COPY app.py translator.py telugu_numbers.py ./
 
 RUN useradd --create-home tts && mkdir -p /models && chown tts:tts /models
 USER tts

@@ -437,6 +437,7 @@ function finishSpeechPlayback(playbackId) {
 
 // Fetches audio for `text` from the server voice (local Parler-TTS, then Sarvam). Returns an object URL.
 // All sentences of one reply share one AbortController, so stopping VANI cancels the whole reply.
+const speechSession = (crypto.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`).slice(0, 36);
 async function fetchServerSpeech(text, playbackId) {
   const cachedUrl = ttsCache.get(text);
   if (cachedUrl) return cachedUrl;
@@ -446,7 +447,7 @@ async function fetchServerSpeech(text, playbackId) {
     method: "POST",
     headers: { "Content-Type": "application/json", Accept: "audio/mpeg, audio/wav, application/json" },
     credentials: "same-origin",
-    body: JSON.stringify({ text, language: I18n.speechLocale }),
+    body: JSON.stringify({ text, language: I18n.speechLocale, session: speechSession, turn: playbackId }),
     signal: speechController.signal,
   });
   if (!response.ok) {
@@ -477,7 +478,7 @@ function speakWithBrowserVoice(text, playbackId, lang = LOCALE) {
 
 // Splits a reply into sentences for the voice service, so the first one can play while the rest are
 // generated. Very short pieces are joined to the next one; long ones are cut at commas or spaces.
-function splitIntoSentences(text, maxLength = 220) {
+function splitIntoSentences(text, maxLength = 110, firstLength = 34) {
   const pieces = String(text || "")
     .replace(/\s+/g, " ")
     .split(/(?<=[.!?।|])\s+|(?<=\n)/)
@@ -487,7 +488,8 @@ function splitIntoSentences(text, maxLength = 220) {
   for (const piece of pieces) {
     let rest = piece;
     while (rest.length > maxLength) {
-      const cut = Math.max(rest.lastIndexOf(", ", maxLength), rest.lastIndexOf(" ", maxLength));
+      const comma = rest.lastIndexOf(", ", maxLength);
+      const cut = comma > maxLength / 3 ? comma : rest.lastIndexOf(" ", maxLength);
       const at = cut > maxLength / 3 ? cut + 1 : maxLength;
       sentences.push(rest.slice(0, at).trim());
       rest = rest.slice(at).trim();
@@ -495,6 +497,14 @@ function splitIntoSentences(text, maxLength = 220) {
     const last = sentences[sentences.length - 1];
     if (last && last.length < 12 && last.length + rest.length < maxLength) sentences[sentences.length - 1] = `${last} ${rest}`;
     else if (rest) sentences.push(rest);
+  }
+  // A short opening phrase, so VANI starts speaking sooner while the rest is prepared. Fixed sentences
+  // have recorded clips and are not cut.
+  const first = sentences[0] || "";
+  if (first.length > firstLength + 16) {
+    const comma = first.lastIndexOf(", ", firstLength);
+    const cut = comma > 14 ? comma + 1 : first.lastIndexOf(" ", firstLength);
+    if (cut > 14) sentences.splice(0, 1, first.slice(0, cut).trim(), first.slice(cut).trim());
   }
   return sentences;
 }
@@ -507,6 +517,7 @@ function playClipToEnd(audioUrl, playbackId) {
     speechAudio = audio;
     audio.onplay = () => {
       pauseBrowserRecognition();
+      hideVoiceLoading();
       if (playbackId === speechPlaybackId) setVaniState("speaking");
     };
     audio.onended = () => resolve();
@@ -515,9 +526,23 @@ function playClipToEnd(audioUrl, playbackId) {
   });
 }
 
-// While VANI's voice is being generated, the text is already on screen and the status line says so.
+// While VANI's voice is being generated, the text is already on screen; the newest bubble and the
+// status line say that she is getting ready to speak.
 function showVoiceLoading(playbackId) {
-  if (playbackId === speechPlaybackId) setVaniState("voiceLoading");
+  if (playbackId !== speechPlaybackId) return;
+  setVaniState("voiceLoading");
+  const bubbles = elements.conversation.querySelectorAll(".assistant-message:not(.loading-message)");
+  const bubble = bubbles[bubbles.length - 1];
+  if (!bubble || bubble.querySelector(".voice-note")) return;
+  const note = document.createElement("small");
+  note.className = "voice-note";
+  note.textContent = t("voicePreparing");
+  bubble.append(note);
+  scrollConversation();
+}
+
+function hideVoiceLoading() {
+  elements.conversation.querySelectorAll(".voice-note").forEach((note) => note.remove());
 }
 
 // A configured voice service is always tried: if it is still starting, the server answers 503 at
@@ -549,6 +574,7 @@ async function speak(text, { preferredPhrase = "", lang = I18n.speechLocale, for
   const cleanText = String(text || "").trim();
   if (!cleanText) return;
 
+  hideVoiceLoading();
   const playbackId = ++speechPlaybackId;
   speechController?.abort();
   speechController = null;
@@ -574,8 +600,12 @@ async function speak(text, { preferredPhrase = "", lang = I18n.speechLocale, for
 
     // 2. The voice service, one sentence at a time
     if (serverVoiceUsable()) {
-      const sentences = splitIntoSentences(cleanText);
+      let sentences = splitIntoSentences(cleanText);
+      const whole = splitIntoSentences(cleanText, 110, 1000);
+      if (whole[0] && (await prerecordedUrl(whole[0]))) sentences = whole;
+      if (!stillCurrent()) return;
       const audioFor = new Map();
+      let failed = false;
       const fetchSentence = (index) => {
         if (index >= sentences.length) return null;
         if (!audioFor.has(index)) {
@@ -594,6 +624,10 @@ async function speak(text, { preferredPhrase = "", lang = I18n.speechLocale, for
           let audioUrl;
           try {
             audioUrl = await pending;
+          } catch (error) {
+            if (!stillCurrent() || error.name === "AbortError" || index + 1 >= sentences.length || failed) throw error;
+            failed = true; // one sentence failed: go on with the next one
+            continue;
           } finally {
             ready = true;
             window.clearTimeout(loadingTimer);
@@ -618,6 +652,7 @@ async function speak(text, { preferredPhrase = "", lang = I18n.speechLocale, for
 
   // 3. The browser's voice, only when the server allows it
   if (!stillCurrent()) return;
+  hideVoiceLoading();
   if (browserVoiceAllowed()) {
     speakWithBrowserVoice(cleanText, playbackId, lang);
     return;
@@ -634,6 +669,7 @@ async function speak(text, { preferredPhrase = "", lang = I18n.speechLocale, for
 }
 
 function stopSpeaking() {
+  hideVoiceLoading();
   speechPlaybackId += 1;
   speechController?.abort();
   speechController = null;
@@ -1262,7 +1298,7 @@ function listenOnceWithBrowser() {
   const startTimer = window.setTimeout(() => { if (browserRecognition === recognition) showToast(t("micAllow")); }, 3500);
   recognition.onstart = () => {
     window.clearTimeout(startTimer);
-    if (!isSpeakingNow()) setVaniState("listening");
+    if (!isSpeakingNow() && document.body.dataset.vaniState !== "voiceLoading") setVaniState("listening");
   };
   recognition.onresult = (event) => {
     const parts = Array.from(event.results || []);

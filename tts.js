@@ -67,18 +67,19 @@ function createLocalProvider(env, fetchImpl) {
         return false;
       }
     },
-    async synthesize(text) {
+    async synthesize(text, { session, turn } = {}) {
       let response;
       try {
         response = await fetchImpl(`${url}/synthesize`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ text, voice, format: "mp3" }),
+          body: JSON.stringify({ text, voice, format: "mp3", ...(session ? { session, turn } : {}) }),
           signal: AbortSignal.timeout(timeoutMs),
         });
       } catch (error) {
         throw new TtsError(error.name === "TimeoutError" ? "The local voice service timed out." : "Could not connect to the local voice service.");
       }
+      if (response.status === 409) throw new TtsError("A newer reply replaced this one.", 409);
       if (!response.ok) throw new TtsError(`The local voice service failed (HTTP ${response.status}).`);
       const audio = Buffer.from(await response.arrayBuffer());
       const contentType = detectAudioType(audio);
@@ -184,7 +185,7 @@ function createTts({
     }
   }
 
-  async function fromProvider(provider, text) {
+  async function fromProvider(provider, text, speaker) {
     const key = cacheKey(provider, text);
     const cached = readFromMemory(key) || readFromDisk(key);
     if (cached) {
@@ -192,7 +193,7 @@ function createTts({
       return { ...cached, provider: provider.id, cached: true };
     }
     if (!pending.has(key)) {
-      pending.set(key, provider.synthesize(text)
+      pending.set(key, provider.synthesize(text, speaker)
         .then((entry) => {
           rememberInMemory(key, entry);
           writeToDisk(key, entry);
@@ -204,7 +205,8 @@ function createTts({
     return { ...entry, provider: provider.id, cached: false };
   }
 
-  async function synthesize(rawText) {
+  // `speaker`: { session, turn } of the page that asked, so a newer reply can stop an older one.
+  async function synthesize(rawText, speaker = {}) {
     const text = normalizeText(rawText);
     if (!text || text.length > MAX_TEXT_LENGTH) {
       throw new TtsError(`Text to speak must be between 1 and ${MAX_TEXT_LENGTH.toLocaleString("en")} characters.`, 400);
@@ -219,10 +221,11 @@ function createTts({
         continue;
       }
       try {
-        const result = await fromProvider(provider, text);
+        const result = await fromProvider(provider, text, speaker);
         if (provider.health) health.set(provider.id, { ok: true, checkedAt: Date.now() });
         return result;
       } catch (error) {
+        if (error.statusCode === 409) throw error; // stopped on purpose: the voice is fine
         if (provider.health) health.set(provider.id, { ok: false, checkedAt: Date.now() });
         failures.push(`${provider.id}: ${error.message}`);
       }

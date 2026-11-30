@@ -12,6 +12,7 @@ Environment:
   TTS_DEVICE             "cpu", "cuda:0", ... (default: cuda:0 when a GPU is available, else cpu)
   TTS_VOICE_DESCRIPTION  default voice description when a request does not send one
   TTS_MAX_CHARS          longest text accepted (default 1200)
+  TTS_QUANTIZE           1 (default on CPU): int8, about twice as fast; 0 = full precision
   HF_TOKEN               Hugging Face token, only if the download needs one (placeholders are ignored)
 """
 
@@ -44,9 +45,10 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import Response
 from parler_tts import ParlerTTSForConditionalGeneration
 from pydantic import BaseModel, Field
-from transformers import AutoTokenizer
+from transformers import AutoTokenizer, StoppingCriteria, StoppingCriteriaList
 
 import translator
+from telugu_numbers import speakable
 
 # docker-compose passes unset settings as empty strings, so empty values fall back to the defaults too.
 MODEL_ID = os.environ.get("TTS_MODEL_ID") or "ai4bharat/indic-parler-tts"
@@ -61,6 +63,21 @@ PAUSE_SECONDS = 0.18
 
 model = ParlerTTSForConditionalGeneration.from_pretrained(MODEL_ID).to(DEVICE)
 model.eval()
+
+
+def quantize(voice_model):
+    """int8 makes the voice about twice as fast on a CPU. TTS_QUANTIZE=0 turns it off."""
+    if not DEVICE.startswith("cpu") or (os.environ.get("TTS_QUANTIZE") or "1").strip().lower() in ("0", "false", "no", "off"):
+        return False
+    try:
+        voice_model.decoder.model = torch.ao.quantization.quantize_dynamic(voice_model.decoder.model, {torch.nn.Linear}, dtype=torch.qint8)
+        return True
+    except Exception as error:  # the full-precision voice still works
+        print(f"int8 is not available: {error}", flush=True)
+        return False
+
+
+QUANTIZED = quantize(model)
 tokenizer = AutoTokenizer.from_pretrained(MODEL_ID)
 description_tokenizer = AutoTokenizer.from_pretrained(model.config.text_encoder._name_or_path)
 SAMPLE_RATE = model.config.sampling_rate
@@ -71,7 +88,30 @@ translator.load_in_background()
 app = FastAPI(title="SAHAYA voice service", docs_url=None, redoc_url=None)
 
 
+# When a person asks something new, speech still being made for their previous answer is stopped:
+# each page sends its own `session` and a `turn` number that grows with every reply.
+newest_turn: dict[str, int] = {}
+
+
+class Cancelled(Exception):
+    pass
+
+
+def superseded(session: str | None, turn: int) -> bool:
+    return bool(session) and newest_turn.get(session, 0) > turn
+
+
+class StopWhenSuperseded(StoppingCriteria):
+    def __init__(self, session, turn):
+        self.session, self.turn = session, turn
+
+    def __call__(self, input_ids, scores, **kwargs):
+        return torch.full((input_ids.shape[0],), superseded(self.session, self.turn), dtype=torch.bool, device=input_ids.device)
+
+
 class SynthesizeRequest(BaseModel):
+    session: str | None = Field(default=None, max_length=64)
+    turn: int = Field(default=0, ge=0)
     text: str = Field(min_length=1, max_length=2500)
     voice: str | None = Field(default=None, max_length=500)
     format: str = Field(default="mp3", pattern="^(mp3|wav)$")
@@ -91,11 +131,13 @@ def split_text(text: str) -> list[str]:
     return chunks
 
 
-def generate(text: str, description: str) -> np.ndarray:
+def generate(text: str, description: str, session: str | None = None, turn: int = 0) -> np.ndarray:
     description_inputs = description_tokenizer(description, return_tensors="pt").to(DEVICE)
     pause = np.zeros(int(SAMPLE_RATE * PAUSE_SECONDS), dtype=np.float32)
     pieces = []
     for chunk in split_text(text):
+        if superseded(session, turn):
+            raise Cancelled
         prompt_inputs = tokenizer(chunk, return_tensors="pt").to(DEVICE)
         with torch.inference_mode():
             generation = model.generate(
@@ -103,7 +145,10 @@ def generate(text: str, description: str) -> np.ndarray:
                 attention_mask=description_inputs.attention_mask,
                 prompt_input_ids=prompt_inputs.input_ids,
                 prompt_attention_mask=prompt_inputs.attention_mask,
+                stopping_criteria=StoppingCriteriaList([StopWhenSuperseded(session, turn)]),
             )
+        if superseded(session, turn):
+            raise Cancelled
         pieces.append(generation.cpu().numpy().squeeze().astype(np.float32))
         pieces.append(pause)
     return np.concatenate(pieces[:-1]) if pieces else np.zeros(1, dtype=np.float32)
@@ -128,7 +173,7 @@ def to_mp3(wav: bytes) -> bytes | None:
 
 @app.get("/health")
 def health():
-    return {"status": "ok", "model": MODEL_ID, "device": DEVICE, "mp3": bool(shutil.which("ffmpeg")), "translate": translator.state["status"]}
+    return {"status": "ok", "model": MODEL_ID, "device": DEVICE, "mp3": bool(shutil.which("ffmpeg")), "translate": translator.state["status"], "int8": QUANTIZED}
 
 
 class TranslateRequest(BaseModel):
@@ -149,12 +194,19 @@ def translate(request: TranslateRequest):
 
 @app.post("/synthesize")
 def synthesize(request: SynthesizeRequest):
-    text = " ".join(request.text.split())
+    text = speakable(" ".join(request.text.split()))
     if not text or len(text) > MAX_CHARS:
         raise HTTPException(status_code=413, detail=f"Text must be between 1 and {MAX_CHARS} characters.")
     description = " ".join((request.voice or DEFAULT_DESCRIPTION).split())
-    with generation_lock:
-        audio = generate(text, description)
+    if request.session:
+        if len(newest_turn) > 500:
+            newest_turn.clear()
+        newest_turn[request.session] = max(newest_turn.get(request.session, 0), request.turn)
+    try:
+        with generation_lock:
+            audio = generate(text, description, request.session, request.turn)
+    except Cancelled:
+        raise HTTPException(status_code=409, detail="A newer reply replaced this one.") from None
     wav = to_wav(audio)
     if request.format == "mp3":
         mp3 = to_mp3(wav)

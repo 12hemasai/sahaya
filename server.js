@@ -312,7 +312,9 @@ async function handleAccountApi(request, response, pathname, url) {
         const payload = await readApiPayload(request);
         let result;
         try {
-          result = await tts.synthesize(payload.text);
+          const session = typeof payload.session === "string" && /^[A-Za-z0-9-]{8,64}$/.test(payload.session) ? `${user.id}:${payload.session}`.slice(0, 64) : "";
+          const turn = Number.isSafeInteger(payload.turn) && payload.turn >= 0 ? payload.turn : 0;
+          result = await tts.synthesize(payload.text, session ? { session, turn } : {});
         } catch (error) {
           sendVoiceUnavailable(response, error);
           return true;
@@ -480,12 +482,14 @@ async function askOllama(language, user, messages, { searchResults = [], health 
         model: MODEL,
         messages: [
           { role: "system", content: answers.systemPrompt(language, user.name, { search: searchResults.length > 0, health, liveUnavailable, forTranslation }) },
-          ...(searchResults.length ? [{ role: "system", content: answers.formatSearchResults(searchResults) }] : []),
+          ...(searchResults.length ? [{ role: "system", content: answers.formatSearchResults(searchResults) + (health ? `
+
+${answers.HEALTH_REMINDER}` : "") }] : []),
           ...messages,
         ],
         stream: false,
         think: false, // qwen3: answer directly, without a long hidden "thinking" pass
-        keep_alive: "30m",
+        keep_alive: "2h",
         // About 11 word-pieces a second on this kind of CPU: the limit keeps answers well inside 30 s.
         options: { temperature: 0.4, num_predict: 160 },
       }),
@@ -774,6 +778,11 @@ server.listen(PORT, HOST, async () => {
   console.log(`Voice: ${[...voiceList, ...(voice.browserFallback ? ["browser speech"] : [])].join(" -> ") || "none"}`);
   console.log(`AI chat (${MODEL} at ${OLLAMA_URL}): ${ai.available ? "ready" : ai.setUp ? "model not downloaded yet" : "not set up"}`);
   console.log(`Web search: ${integrations.isSearchConfigured() ? "ready" : "search key not set"}`);
+  // Load the AI model into memory now, so the first question does not wait for it.
+  if (ai.available) {
+    fetch(`${OLLAMA_URL}/api/generate`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ model: MODEL, keep_alive: "2h" }), signal: AbortSignal.timeout(120_000) })
+      .then((response) => response.arrayBuffer()).catch(() => {});
+  }
   if (!["127.0.0.1", "::1", "localhost"].includes(HOST)) {
     console.log(`Open http://localhost:${PORT} on this computer, or http://<this computer's IP>:${PORT} on the same network.`);
     console.log("This is plain HTTP: use HTTPS (see DEPLOY.md) before exposing it to the internet. Phones need HTTPS for the microphone.");
