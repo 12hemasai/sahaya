@@ -519,19 +519,26 @@
       <p class="sos-message" id="sosMessage"></p>
       <p class="sos-time" id="sosTime"></p>
       <div class="sos-actions">
-        <a class="sos-action sos-call" id="sosCallButton" href="#" hidden>
-          <span class="sos-action-text">Call</span> <span id="sosCallName"></span>
+        <a class="sos-action sos-call" id="sosCallButton" hidden>
+          <span><span aria-hidden="true">📞</span> కుటుంబానికి కాల్ చేయండి / Call family <small id="sosCallName"></small></span>
         </a>
-        <button class="sos-action sos-share" id="sosShareButton" type="button"><span class="sos-action-text">Send message</span></button>
+        <p class="sos-ready" id="sosReadyNote" hidden>మెసేజ్ సిద్ధంగా ఉంది — పంపండి నొక్కండి / The message is ready — tap Send</p>
+        <a class="sos-action sos-sms" id="sosSmsButton" hidden><span><span aria-hidden="true">💬</span> SMS పంపండి / Send SMS</span></a>
+        <a class="sos-action sos-whatsapp" id="sosWhatsappButton" target="_blank" rel="noopener noreferrer" hidden><span><span aria-hidden="true">🟢</span> WhatsApp</span></a>
+        <a class="sos-action sos-112" id="sosEmergencyButton" href="tel:112"><span><span aria-hidden="true">🚑</span> 112 కి కాల్ / Call 112</span></a>
+        <button class="sos-action sos-add" id="sosAddContactButton" type="button" hidden><span><span aria-hidden="true">👪</span> కుటుంబ సభ్యుల నంబర్ జోడించండి / Add a family contact</span></button>
       </div>
+      <p class="sos-location" id="sosLocationNote" role="status" hidden></p>
       <p class="sos-emergency" id="sosEmergencyNote">If you are in danger, call 112 now.</p>
       <button class="secondary-button sos-cancel" id="sosCancelButton" type="button">I’m OK</button>
+      <button class="secondary-button sos-share-other" id="sosShareButton" type="button" hidden>ఇతర మార్గంలో పంపండి / Share another way</button>
     </dialog>
 
     <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
 
     <script src="./i18n.js" defer></script>
     <script src="./reminder-intents.js" defer></script>
+    <script src="./sos-links.js" defer></script>
     <script src="./app.js" defer></script>
   </body>
 </html>

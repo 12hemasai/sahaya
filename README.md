@@ -46,7 +46,7 @@ Install Node.js 24.9 or newer, then run `npm start` and open <http://127.0.0.1:4
 - **Register and log in.** Passwords are hashed with scrypt, and the session cookie is `HttpOnly` and `SameSite=Strict`. The cookie is marked `Secure` automatically on HTTPS, so login also works on plain `http://localhost` and on your local IP.
 - **Reminders by voice or by tapping.** Add, edit, snooze, mark taken and delete. VANI reads each result back aloud. Voice-added reminders open a review dialog first, so nothing is saved until you confirm.
 - **Reminder alerts.** A chime, an alert window, VANI speaking, and a browser notification if allowed. They fire while the app is open in a browser tab.
-- **Trusted contact and SOS.** Press the red **SOS** button, or say "help", "SOS" or "sahayam", to open an in-app family alert. It has Call (to the contact's phone), Send message (share sheet, SMS or copy), "call 112", and "I'm OK". Each alert is recorded and listed on Family Safety. SAHAYA does not send anything automatically.
+- **Trusted contact and SOS.** Press the red **SOS** button, or say "help", "SOS" or "sahayam", to open an in-app family alert with big Telugu and English buttons: **Call family**, **Send SMS**, **WhatsApp** and **Call 112**. Call opens the phone's dialler. SMS and WhatsApp open with the message already written ("SAHAYA SOS: <name> needs help…"), and **the person still taps Send**: SAHAYA does not send anything by itself. Location is asked for once and added as a Google Maps link when allowed within 5 seconds; the alert never waits for it. 10-digit numbers are treated as Indian (+91). Without a saved phone number, the alert shows Call 112 and a button to add a family contact. Each alert is recorded and listed on Family Safety. *Roadmap: automatic SMS to the family, which needs an SMS service.*
 - **English / తెలుగు switch** for the interface and VANI's replies. Telugu is the default, and replies are spoken in the chosen language in the Lalitha voice.
 - **Simple mode** (the **Aa** button): large text, big buttons, and only the main controls. It is saved with your account.
 
@@ -128,6 +128,7 @@ Generated speech is cached by text and voice, so a phrase is generated only once
 
 - Reminders, history, trusted contact and SOS alerts are stored in SQLite and visible only to the signed-in account. Deleting the account deletes them.
 - Conversation text stays in the browser session and isn't saved to the database. Recent Telugu messages and their English versions are kept in server memory until it restarts, so follow-up questions work. SAHAYA doesn't record or store microphone audio.
+- Location is used only during an SOS, only if you allow it, and only to write a map link into your own message. It isn't saved or sent to the SAHAYA server.
 - The browser's speech recognition may send audio to the browser maker (for example Google in Chrome). Sarvam and SerpAPI, when configured, receive the text or audio you send them.
 - The database is **not encrypted at rest**. Don't put real personal information into a public demo.
 - SAHAYA is not a clinician. It never chooses a medicine or dose. "Taken" is only recorded when you say it or tap it.

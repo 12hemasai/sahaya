@@ -8,7 +8,7 @@
     "test": "node --test",
     "test:api": "node scripts/api-tests.js",
     "audio:generate": "node --env-file-if-exists=.env scripts/generate-audio.js",
-    "check": "node --check app.js && node --check server.js && node --check database.js && node --check integrations.js && node --check answers.js && node --check tts.js && node --check reminder-intents.js && node --check i18n.js && node --check sw.js && node --check scripts/generate-audio.js && node --check scripts/api-tests.js && node --check tests/answers.test.js && node --check tests/database.test.js && node --check tests/integrations.test.js && node --check tests/reminder-intents.test.js && node --check tests/tts.test.js"
+    "check": "node --check app.js && node --check server.js && node --check database.js && node --check integrations.js && node --check answers.js && node --check tts.js && node --check reminder-intents.js && node --check i18n.js && node --check sos-links.js && node --check tests/sos-links.test.js && node --check sw.js && node --check scripts/generate-audio.js && node --check scripts/api-tests.js && node --check tests/answers.test.js && node --check tests/database.test.js && node --check tests/integrations.test.js && node --check tests/reminder-intents.test.js && node --check tests/tts.test.js"
   },
   "engines": {
     "node": ">=24.9"

@@ -204,6 +204,13 @@ async function normalModeTests() {
     // SOS family alert
     const sos = await check("SOS by voice → 201 with the trusted contact", a.call("POST", "/api/sos", { source: "voice" }), 201,
       (r) => (r.json?.alert?.status === "open" && r.json.alert.source === "voice" && r.json.contact?.name === "Daughter") || JSON.stringify(r.json));
+    await check("The SOS contact's number becomes a safe +91 link", Promise.resolve({ status: 200 }), 200, () => {
+      const links = require("../sos-links").sosLinks({ phone: sos.json.contact.contact, message: "x", userAgent: "Android" });
+      return links.call === "tel:+919876543210" || JSON.stringify(links);
+    });
+    await check("sos-links.js is served to the page", anon.call("GET", "/sos-links.js"), 200, (r) => /cleanPhone/.test(r.text) || "missing");
+    await check("The page may ask for location and microphone, nothing else", fetch(base + "/").then((r) => ({ status: r.status, policy: r.headers.get("permissions-policy") })), 200,
+      (r) => r.policy === "microphone=(self), camera=(), geolocation=(self)" || r.policy);
     await check("SOS history lists the open alert", a.call("GET", "/api/sos"), 200, (r) => r.json?.alerts?.[0]?.status === "open" || JSON.stringify(r.json));
     await check("Second account can't see or close the alert", b.call("POST", `/api/sos/${sos?.json?.alert?.id}/close`, {}), 400);
     await check("Close SOS (I'm OK) → 200", a.call("POST", `/api/sos/${sos?.json?.alert?.id}/close`, {}), 200, (r) => r.json?.alert?.status === "closed" || JSON.stringify(r.json));

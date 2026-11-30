@@ -1104,6 +1104,7 @@ function clearAppData() {
   if (elements.reminderDialog.open) elements.reminderDialog.close();
   if (elements.sosDialog.open) elements.sosDialog.close();
   currentSos = null;
+  lastTrustedContact = null;
   lastAlertedReminder = null;
   document.body.classList.remove("sos-active");
   applySimpleMode(false);
@@ -1169,43 +1170,98 @@ function navigate(view) {
   }
 }
 
-// ----- SOS: an in-app family alert (nothing is sent automatically) -----
+// ----- SOS: an in-app family alert. The buttons open the phone's own apps; nothing is sent automatically. -----
+const SOS_LOCATION_MS = 5000;
+let lastTrustedContact = null; // known even if the server cannot be reached during an SOS
+let sosLocationRefused = false; // asked once; a refusal is respected for this page
+
 function contactPhone(contact) {
-  return contact && !contact.contact.includes("@") ? contact.contact.replace(/[^\d+]/g, "") : "";
+  return SahayaSosLinks.cleanPhone(contact?.contact);
+}
+
+function sosText(state) {
+  const time = new Intl.DateTimeFormat("en-IN", { dateStyle: "medium", timeStyle: "short" }).format(state.startedAt).replace(/\s+/g, " ");
+  return SahayaSosLinks.sosMessage({ name: profile?.name, time, location: state.location });
+}
+
+// Fills in the buttons of the open alert. Called again when the contact or the location arrives.
+function renderSos(state) {
+  if (currentSos !== state) return;
+  const contact = state.contact;
+  const links = SahayaSosLinks.sosLinks({ phone: contact?.contact, message: sosText(state), userAgent: navigator.userAgent, maxTouchPoints: navigator.maxTouchPoints });
+  const user = profile?.name || "";
+  elements.sosMessage.textContent = contact ? t("sosWithContact", { user, contact: contact.name }) : t("sosNoContact", { user });
+  elements.sosTime.textContent = t("sosRecorded", { time: formatClock(state.startedAt) });
+  for (const [id, href] of [["sosCallButton", links.call], ["sosSmsButton", links.sms], ["sosWhatsappButton", links.whatsapp]]) {
+    const button = document.querySelector(`#${id}`);
+    button.hidden = !href;
+    if (href) button.href = href;
+    else button.removeAttribute("href");
+  }
+  elements.sosCallName.textContent = links.call ? contact.name : "";
+  document.querySelector("#sosReadyNote").hidden = !links.call;
+  document.querySelector("#sosAddContactButton").hidden = Boolean(links.call);
+  document.querySelector("#sosShareButton").hidden = !contact;
+  const note = document.querySelector("#sosLocationNote");
+  note.hidden = !links.call || !state.locationStatus;
+  note.textContent = state.locationStatus ? t(state.locationStatus) : "";
+}
+
+// Asks for the location once per page. The alert and its links never wait for it.
+function addSosLocation(state) {
+  if (!navigator.geolocation || !window.isSecureContext || sosLocationRefused) return;
+  const update = (status, location = null) => {
+    if (location) state.location = location;
+    state.locationStatus = status;
+    renderSos(state);
+  };
+  update("sosLocationLooking");
+  const timer = window.setTimeout(() => { if (!state.location) update("sosLocationWithout"); }, SOS_LOCATION_MS);
+  try {
+    navigator.geolocation.getCurrentPosition((position) => {
+      window.clearTimeout(timer);
+      update("sosLocationAdded", { lat: position.coords.latitude, lng: position.coords.longitude });
+    }, (error) => {
+      window.clearTimeout(timer);
+      if (error?.code === 1) sosLocationRefused = true;
+      update("sosLocationWithout");
+    }, { enableHighAccuracy: false, timeout: SOS_LOCATION_MS, maximumAge: 60_000 });
+  } catch {
+    window.clearTimeout(timer);
+    update("sosLocationWithout");
+  }
 }
 
 async function triggerSos(source = "button") {
   stopSpeaking();
-  let result;
-  try {
-    result = await api("/api/sos", { method: "POST", body: { source } });
-  } catch {
-    // Show the alert even if the server cannot be reached.
-    result = { alert: null, contact: null };
-  }
-  currentSos = result;
-  const contact = result.contact;
-  const user = profile?.name || "";
-  elements.sosMessage.textContent = contact ? t("sosWithContact", { user, contact: contact.name }) : t("sosNoContact", { user });
-  elements.sosTime.textContent = t("sosRecorded", { time: formatClock(result.alert?.createdAt || Date.now()) });
-  const phone = contactPhone(contact);
-  elements.sosCallButton.hidden = !phone;
-  elements.sosCallButton.href = phone ? `tel:${phone}` : "#";
-  elements.sosCallName.textContent = contact ? contact.name : "";
+  // The alert opens at once, with what is already known; the server and the location are added when they answer.
+  const state = { alert: null, contact: lastTrustedContact, startedAt: Date.now(), location: null, locationStatus: "", closed: false };
+  currentSos = state;
+  renderSos(state);
   addMessage("assistant", t("sosSpoken")); // also in the conversation
   if (!elements.sosDialog.open) elements.sosDialog.showModal();
   document.body.classList.add("sos-active");
   playChime();
   // Speak after the chime, but only if the alert is still open.
   window.setTimeout(() => {
-    if (currentSos === result && elements.sosDialog.open) speakLocalized("sosSpoken");
+    if (currentSos === state && elements.sosDialog.open) speakLocalized("sosSpoken");
   }, 700);
+  addSosLocation(state);
+  try {
+    const result = await api("/api/sos", { method: "POST", body: { source }, signal: AbortSignal.timeout(8000) });
+    state.alert = result.alert;
+    state.contact = result.contact;
+    lastTrustedContact = result.contact;
+    renderSos(state);
+    if (state.closed) await api(`/api/sos/${result.alert.id}/close`, { method: "POST", body: {} });
+  } catch { /* the alert is already on screen, with the last known contact */ }
   void loadSosHistory();
 }
 
 async function shareSos() {
-  const text = t("sosShareText", { user: profile?.name || "", time: formatTime(Date.now()) });
-  const contact = currentSos?.contact;
+  if (!currentSos) return;
+  const text = sosText(currentSos);
+  const contact = currentSos.contact;
   try {
     if (navigator.share) {
       await navigator.share({ title: "SOS", text });
@@ -1214,13 +1270,8 @@ async function shareSos() {
   } catch (error) {
     if (error.name === "AbortError") return;
   }
-  const phone = contactPhone(contact);
-  if (phone && /Android|iPhone|iPad/i.test(navigator.userAgent)) {
-    window.location.href = `sms:${phone}?body=${encodeURIComponent(text)}`;
-    return;
-  }
   if (contact?.contact.includes("@")) {
-    window.location.href = `mailto:${contact.contact}?subject=SOS&body=${encodeURIComponent(text)}`;
+    window.location.href = `mailto:${encodeURIComponent(contact.contact).replace("%40", "@")}?subject=SOS&body=${encodeURIComponent(text)}`;
     return;
   }
   try {
@@ -1233,6 +1284,7 @@ async function shareSos() {
 
 async function closeSos() {
   const alert = currentSos?.alert;
+  if (currentSos) currentSos.closed = true; // closed on the server too, if its answer is still on the way
   currentSos = null;
   document.body.classList.remove("sos-active");
   stopSpeaking();
@@ -1838,6 +1890,7 @@ async function loadFamilyContact() {
   try {
     const result = await api("/api/trusted-contact");
     const contact = result.contact;
+    lastTrustedContact = contact || null;
     document.querySelector("#trustedName").value = contact?.name || "";
     document.querySelector("#trustedPhone").value = contact?.contact && !contact.contact.includes("@") ? contact.contact : "";
     document.querySelector("#trustedEmail").value = contact?.contact?.includes("@") ? contact.contact : "";
@@ -2108,6 +2161,15 @@ function bindEvents() {
   document.querySelector("#sosButton").addEventListener("click", () => void triggerSos("button"));
   document.querySelector("#sosShareButton").addEventListener("click", () => void shareSos());
   document.querySelector("#sosCancelButton").addEventListener("click", () => void closeSos());
+  document.querySelector("#sosAddContactButton").addEventListener("click", () => {
+    // The alert stays recorded as open; only its screen closes.
+    currentSos = null;
+    document.body.classList.remove("sos-active");
+    stopSpeaking();
+    elements.sosDialog.close();
+    navigate("family");
+    document.querySelector("#trustedName").focus();
+  });
   elements.sosDialog.addEventListener("cancel", (event) => {
     event.preventDefault();
     void closeSos();
@@ -2213,6 +2275,12 @@ function bindEvents() {
     }
     if (!contact) {
       showToast("Enter a phone number or email address for your trusted contact.");
+      return;
+    }
+    const phone = document.querySelector("#trustedPhone").value.trim();
+    if (phone && !SahayaSosLinks.cleanPhone(phone)) {
+      showToast(t("sosBadPhone"));
+      document.querySelector("#trustedPhone").focus();
       return;
     }
     try {
