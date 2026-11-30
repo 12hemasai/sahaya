@@ -134,3 +134,11 @@ test("identifies only explicit current-information requests for web search", () 
   assert.equal(integrations.needsWebSearch("What is today's weather in Vijayawada?"), true);
   assert.equal(integrations.needsWebSearch("What is the latest news today?"), true);
 });
+
+test("search drops YouTube and other video-only results, and still uses up to five pages", async () => {
+  process.env.SERPAPI_API_KEY = "private-test-key";
+  const links = ["https://www.youtube.com/watch?v=1", "https://youtu.be/2", "https://www.facebook.com/watch/?v=3", "https://www.tiktok.com/@a/video/4",
+    "https://example.test/1", "https://notyoutube.com/2", "https://example.test/3", "https://www.facebook.com/page", "https://example.test/5", "https://example.test/6"];
+  const found = await integrations.searchWeb("gold price", "en", async () => new Response(JSON.stringify({ organic_results: links.map((link) => ({ title: "t", link, snippet: "s" })) }), { status: 200 }));
+  assert.deepEqual(found.map((item) => item.link), ["https://example.test/1", "https://notyoutube.com/2", "https://example.test/3", "https://www.facebook.com/page", "https://example.test/5"]);
+});

@@ -486,9 +486,8 @@ async function askOllama(language, user, messages, { searchResults = [], health 
         stream: false,
         think: false, // qwen3: answer directly, without a long hidden "thinking" pass
         keep_alive: "30m",
-        // About 11 words-pieces a second on this kind of CPU, and Telugu needs about 5 times more
-        // pieces than English for the same answer, so each language gets a limit that fits 30 s.
-        options: { temperature: 0.4, num_predict: language === "te" ? 240 : 160 },
+        // About 11 word-pieces a second on this kind of CPU: the limit keeps answers well inside 30 s.
+        options: { temperature: 0.4, num_predict: 160 },
       }),
       signal: AbortSignal.timeout(OLLAMA_TIMEOUT_MS),
     });
@@ -558,25 +557,24 @@ async function handleChat(request, response, user) {
     english = await answers.questionToEnglish(latest, translate);
     translation = english ? "ok" : "question-failed";
     if (english) rememberEnglish(user.id, latest, english);
-    else console.warn("The Telugu question could not be translated; answering directly in Telugu.");
+    else console.warn("The Telugu question could not be translated; the answer will be in English.");
   }
-  const workLanguage = english ? "en" : language;
-  const workMessages = english
-    ? [
-      ...messages.slice(0, -1).flatMap((item) => {
-        const content = /[\u0C00-\u0C7F]/.test(item.content) ? englishOf.get(`${user.id}\n${item.content}`) : item.content;
-        return content ? [{ role: item.role, content }] : [];
-      }),
-      { role: "user", content: english },
-    ]
-    : messages;
+  // The AI works in English only. Earlier Telugu messages are used when their English is known.
+  const workMessages = [
+    ...messages.slice(0, -1).flatMap((item) => {
+      const content = /[\u0C00-\u0C7F]/.test(item.content) ? englishOf.get(`${user.id}\n${item.content}`) : item.content;
+      return content ? [{ role: item.role, content }] : [];
+    }),
+    { role: "user", content: english || latest },
+  ];
   const health = answers.isHealthQuestion(latest) || (english !== null && answers.isHealthQuestion(english));
   const moneySecret = answers.isMoneySecretQuestion(latest) || (english !== null && answers.isMoneySecretQuestion(english));
   // Adds the notes; on the English route it also translates the answer (the notes stay fixed Telugu text).
+  const noTranslation = async () => "";
   const finish = async (reply, notes) => {
-    if (!english) return answers.withNotes(reply, language, notes);
-    const result = await answers.answerToTelugu(reply, translate, notes);
-    if (!result.translated) {
+    if (language !== "te") return answers.withNotes(reply, language, notes);
+    const result = await answers.answerToTelugu(reply, english ? translate : noTranslation, notes);
+    if (!result.translated && english) {
       translation = "answer-failed";
       console.warn("The answer could not be translated; showing it in English.");
     }
@@ -592,7 +590,7 @@ async function handleChat(request, response, user) {
       search = "not-set";
     } else {
       try {
-        searchResults = await integrations.searchWeb(english ? english.slice(0, 500) : latest, workLanguage);
+        searchResults = await integrations.searchWeb(english ? english.slice(0, 500) : latest, english ? "en" : language);
         search = searchResults.length ? "ok" : "failed";
       } catch (error) {
         search = "failed";
@@ -602,7 +600,7 @@ async function handleChat(request, response, user) {
   }
 
   // 2. The AI (about 30 s at most), with the search results when there are some.
-  const aiReply = await askOllama(workLanguage, user, workMessages, { searchResults, health, liveUnavailable: search === "not-set" || search === "failed", forTranslation: english !== null });
+  const aiReply = await askOllama("en", user, workMessages, { searchResults, health, liveUnavailable: search === "not-set" || search === "failed", forTranslation: language === "te" });
   const sources = searchResults.map(({ title, link }) => ({ title, link }));
   if (aiReply) {
     const mayBeOutdated = search === "not-set" || search === "failed";
@@ -621,7 +619,8 @@ async function handleChat(request, response, user) {
   // 3. AI down but the search worked: answer from the snippets.
   const fromSnippets = search !== "ok" ? null : english ? answers.snippetText(searchResults) : answers.answerFromSnippets(searchResults, language);
   if (fromSnippets) {
-    const reply = await finish(fromSnippets, { health, moneySecret, ...(english ? { snippets: true } : {}) });
+    // Without a translation these are the web pages' own words, already inside the fixed Telugu lines.
+    const reply = english ? await finish(fromSnippets, { health, moneySecret, snippets: true }) : answers.withNotes(fromSnippets, language, { health, moneySecret });
     sendJson(response, 200, { reply, sources, path: "search-only", language, ...(translation ? { translation } : {}) });
     return;
   }

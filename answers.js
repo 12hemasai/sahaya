@@ -7,11 +7,10 @@
 //   AI down, search worked     -> an answer built from the search snippets, with the sources
 //   search unset or failing    -> the AI alone, with a note that it may not have today's information
 //   both down                  -> a polite message offering reminders and SOS
-// Telugu questions, when SARVAM_API_KEY is set (small models write good English but poor Telugu):
-//   translate the question to English -> the same flow in English -> translate the answer to Telugu.
+// The AI never writes Telugu (a small model's Telugu was wrong, even unsafe): it always answers in English.
+// Telugu questions: translate to English -> the same flow in English -> translate the answer to Telugu.
 //   Safety lines are never translated: the fixed Telugu ones below are added afterwards.
-//   Question not translated -> the Telugu flow as without Sarvam. Answer not translated -> the English
-//   answer, after a short Telugu line that says so.
+//   No translation -> the English answer, after a short fixed Telugu line that says so.
 // Pure helpers live here so they can be unit-tested; server.js does the HTTP calls.
 
 const TEXT = {
@@ -56,12 +55,11 @@ function isHealthQuestion(message) {
   return HEALTH.test(String(message || ""));
 }
 
-function systemPrompt(language, userName, { search = false, health = false, liveUnavailable = false, forTranslation = false } = {}) {
+// Always in English: `language` is only kept for the callers' convenience and never switches to Telugu.
+function systemPrompt(_language, userName, { search = false, health = false, liveUnavailable = false, forTranslation = false } = {}) {
   const lines = [
     `You are VANI, a warm, caring and respectful voice companion inside SAHAYA, for older adults in India. The user's name is "${userName}".`,
-    language === "te"
-      ? "ALWAYS reply ONLY in simple, everyday spoken Telugu written in Telugu script (తెలుగు లిపి). Keep words like WhatsApp, UPI, OTP and PIN in English letters. Never reply in English or Hindi."
-      : "ALWAYS reply ONLY in simple, clear, everyday English.",
+    "ALWAYS reply ONLY in simple, clear, everyday English, even if the question is in Telugu or another language. Never write in Telugu script.",
     "Your reply is read aloud. Use 2 to 4 short, simple sentences. No lists, no markdown, no emojis, no headings. For phone help, give one small step per sentence.",
     "Help with smartphones, WhatsApp, video calls, safe UPI payments, spotting scam calls and messages, and everyday questions.",
     "SAFETY: Never ask for a PIN, OTP, password or bank details. Receiving money on UPI never needs a PIN or a link, and banks never ask for an OTP.",
@@ -71,7 +69,7 @@ function systemPrompt(language, userName, { search = false, health = false, live
     lines.push("The listener is elderly. Your English answer will be translated into Telugu, so use plain words and 2 to 4 short complete sentences, with no idioms, abbreviations or wordplay. Write numbers as digits. Do not greet the user or say their name. Do not tell them to see a doctor; the app adds that line itself.");
   }
   if (health) {
-    lines.push("This is a health question: give only general, everyday information. NEVER give medicine names with doses, amounts, timings or dosing advice, and never tell them to start, stop or change a medicine.");
+    lines.push("This is a health question: give only general, everyday advice that suits Indian families, such as less sugar, less salt and oil, more vegetables, water, daily walking, good sleep, and seeing a doctor. Do not recommend meat, fish, eggs or alcohol, and do not give long food lists or meal plans. NEVER give medicine names with doses, amounts, timings or dosing advice, and never tell them to start, stop or change a medicine.");
   }
   if (liveUnavailable) {
     lines.push("The user is asking for live information (today's weather, prices, news, trains or buses), but you have NO internet access right now. NEVER guess or invent current weather, prices, numbers, times or news. Say in one or two sentences that you cannot check today's information, and suggest the TV news, a family member, or for trains the 139 railway enquiry number.");
@@ -98,6 +96,12 @@ function sentences(text) {
 const DOSE = /\b\d+(?:\.\d+)?\s*(?:mg|mcg|ml|g|gm|grams?|units?|iu|tablets?|pills?|drops?)\b|\d+\s*(?:మి\.?\s?గ్రా|మిల్లీగ్రాము|మాత్రలు|చుక్కలు|యూనిట్లు)/i;
 
 // Turns the model's text into something safe and pleasant to read aloud.
+// Advice to eat meat, eggs or alcohol is left out of health answers (a small model once told a diabetic
+// person to eat beef). Sentences that say to avoid them are kept.
+const NOT_FOR_HEALTH_ADVICE = /\b(?:beef|pork|mutton|lamb|meats?|bacon|ham|sausages?|steak|chicken|poultry|turkey|fish|salmon|tuna|seafood|prawns?|shrimps?|eggs?|alcohol|wine|beer|whisky)\b/i;
+const AVOID = /\b(?:avoid|limit|reduce|cut down|less|fewer|do not|don['’]t|never|stay away)\b/i;
+
+// Reads nothing in Telugu script from the AI.
 function cleanReply(raw, { health = false, maxSentences = 5 } = {}) {
   let text = String(raw || "");
   // Thinking models: keep only what comes after the last closing tag.
@@ -116,7 +120,8 @@ function cleanReply(raw, { health = false, maxSentences = 5 } = {}) {
   let parts = sentences(text);
   // A reply cut off by the length limit ends mid-sentence: drop that unfinished piece.
   if (parts.length > 1 && !/[.!?।]$/.test(parts[parts.length - 1])) parts.pop();
-  if (health) parts = parts.filter((part) => !DOSE.test(part)); // never read out a dose
+  parts = parts.filter((part) => !TELUGU_SCRIPT.test(part)); // the AI's own Telugu is never used
+  if (health) parts = parts.filter((part) => !DOSE.test(part) && !(NOT_FOR_HEALTH_ADVICE.test(part) && !AVOID.test(part))); // no doses, no meat advice
   text = parts.slice(0, maxSentences).join(" ");
   return text;
 }

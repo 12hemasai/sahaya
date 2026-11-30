@@ -382,11 +382,8 @@ function startFakeOllama(port, model) {
       fake.calls.push(request);
       if (fake.mode === "error") return send(500, { error: "model crashed" });
       if (fake.mode === "slow") return setTimeout(() => send(200, { message: { content: "too late" } }), 3000);
-      const telugu = /Telugu script/.test(request.messages[0].content);
       const usedSearch = request.messages.some((m) => m.role === "system" && m.content.startsWith("Web results:"));
-      const content = telugu
-        ? `<think>ఆలోచన</think>${usedSearch ? "వెబ్ ఫలితాల ప్రకారం సమాధానం." : "ఇది సాధారణ సమాధానం."} **రెండో వాక్యం.**`
-        : `${usedSearch ? "According to the web results, here is the answer." : "Here is a general answer."} Take 500 mg daily. Second sentence.`;
+      const content = `<think>thinking</think>${usedSearch ? "According to the web results, here is the answer." : "Here is a general answer."} Take 500 mg daily. Eat beef. ఇది తప్పు. **Second sentence.**`;
       return send(200, { message: { role: "assistant", content } });
     }
     send(404, {});
@@ -515,8 +512,8 @@ async function teluguTranslationTests() {
     for (const mode of ["error", "slow"]) {
       sarvam.mode = mode;
       const started = Date.now();
-      await check(`Sarvam ${mode} → today's behaviour (Telugu straight from Ollama)`, ask(user, "వాట్సాప్‌లో ఫోటో ఎలా పంపాలి?"), 200, (r) =>
-        (r.json?.path === "ai" && r.json.translation === "question-failed" && r.json.reply === "ఇది సాధారణ సమాధానం. రెండో వాక్యం." && Date.now() - started < 2500) || JSON.stringify(r.json));
+      await check(`Sarvam ${mode} → safe fallback: English after the fixed Telugu line`, ask(user, "వాట్సాప్‌లో ఫోటో ఎలా పంపాలి?"), 200, (r) =>
+        (r.json?.path === "ai" && r.json.translation === "question-failed" && r.json.reply.startsWith("ఈ సమాధానం ఇంగ్లీష్‌లో ఉంది. Here is a general answer.") && Date.now() - started < 2500) || JSON.stringify(r.json));
     }
     record("The Sarvam key never appears in the server log", !server.log.includes("fake-sarvam-key-123"), "");
   } catch (error) {
@@ -532,8 +529,8 @@ async function teluguTranslationTests() {
     await user.call("POST", "/api/demo-login", {});
     sarvam.mode = "ok";
     const before = sarvam.calls.length;
-    await check("No SARVAM_API_KEY → today's behaviour, Sarvam never called", ask(user, "వాట్సాప్‌లో ఫోటో ఎలా పంపాలి?"), 200, (r) =>
-      (r.json?.reply === "ఇది సాధారణ సమాధానం. రెండో వాక్యం." && !r.json.translation && sarvam.calls.length === before) || JSON.stringify(r.json));
+    await check("No SARVAM_API_KEY → safe fallback, Sarvam never called", ask(user, "వాట్సాప్‌లో ఫోటో ఎలా పంపాలి?"), 200, (r) =>
+      (r.json?.reply.startsWith("ఈ సమాధానం ఇంగ్లీష్‌లో ఉంది. Here is a general answer.") && !r.json.translation && sarvam.calls.length === before) || JSON.stringify(r.json));
   } catch (error) {
     record("no-sarvam-key run", false, `${error.message}\n${noKey.log}`);
   } finally {
@@ -560,18 +557,18 @@ async function chatFallbackTests() {
     const user = new Client(server.base);
     await user.call("POST", "/api/demo-login", {});
 
-    await check("General Telugu question → Ollama only, Telugu reply, thinking/markdown removed", ask(user, "వాట్సాప్‌లో ఫోటో ఎలా పంపాలి?"), 200,
-      (r) => (r.json?.path === "ai" && r.json.language === "te" && r.json.reply === "ఇది సాధారణ సమాధానం. రెండో వాక్యం." && search.calls.length === 0) || JSON.stringify(r.json));
-    await check("Telugu prompt asks for Telugu script and 2–4 short sentences", Promise.resolve({ status: 200 }), 200,
-      () => (/Telugu script/.test(ollama.calls.at(-1)?.messages[0].content) && /2 to 4 short/.test(ollama.calls.at(-1).messages[0].content) && ollama.calls.at(-1).think === false) || JSON.stringify(ollama.calls.at(-1)?.messages[0]));
-    await check("Health question → doctor line added, dose sentence removed", ask(user, "What is diabetes?", "en"), 200,
-      (r) => (r.json?.path === "ai" && /Please consult your doctor\.$/.test(r.json.reply) && !/500 mg/.test(r.json.reply)) || JSON.stringify(r.json));
+    await check("General Telugu question, no translation → fixed Telugu line, then the AI's English; its own Telugu is never shown", ask(user, "వాట్సాప్‌లో ఫోటో ఎలా పంపాలి?"), 200,
+      (r) => (r.json?.path === "ai" && r.json.language === "te" && r.json.reply.startsWith("ఈ సమాధానం ఇంగ్లీష్‌లో ఉంది. Here is a general answer.") && r.json.reply.endsWith("Second sentence.") && !r.json.reply.includes("తప్పు") && search.calls.length === 0) || JSON.stringify(r.json));
+    await check("The prompt asks for English only and 2–4 short sentences", Promise.resolve({ status: 200 }), 200,
+      () => (/Never write in Telugu script/.test(ollama.calls.at(-1)?.messages[0].content) && /2 to 4 short/.test(ollama.calls.at(-1).messages[0].content) && ollama.calls.at(-1).think === false) || JSON.stringify(ollama.calls.at(-1)?.messages[0]));
+    await check("Health question → doctor line added, dose and meat sentences removed", ask(user, "What is diabetes?", "en"), 200,
+      (r) => (r.json?.path === "ai" && /Please consult your doctor\.$/.test(r.json.reply) && !/500 mg|beef/.test(r.json.reply)) || JSON.stringify(r.json));
     await check("Telugu health question → \"దయచేసి మీ డాక్టర్‌ను సంప్రదించండి\"", ask(user, "షుగర్ వ్యాధి అంటే ఏమిటి?"), 200,
       (r) => (/దయచేసి మీ డాక్టర్‌ను సంప్రదించండి\.$/.test(r.json?.reply)) || JSON.stringify(r.json));
 
     const searchesBefore = search.calls.length;
     await check("Live-info question → SerpAPI, then Ollama summarises, with sources", ask(user, "ఈరోజు విజయవాడ వాతావరణం ఎలా ఉంది?"), 200,
-      (r) => (r.json?.path === "search+ai" && r.json.reply.startsWith("వెబ్ ఫలితాల") && r.json.sources?.length === 2 && search.calls.length === searchesBefore + 1) || JSON.stringify(r.json));
+      (r) => (r.json?.path === "search+ai" && r.json.reply.startsWith("ఈ సమాధానం ఇంగ్లీష్‌లో ఉంది. According to the web results") && r.json.sources?.length === 2 && search.calls.length === searchesBefore + 1) || JSON.stringify(r.json));
     await check("Telugu search asks SerpAPI for Telugu results (hl=te, gl=in)", Promise.resolve({ status: 200 }), 200,
       () => (search.calls.at(-1)?.get("hl") === "te" && search.calls.at(-1).get("gl") === "in") || String(search.calls.at(-1)));
 

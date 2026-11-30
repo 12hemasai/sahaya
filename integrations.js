@@ -61,6 +61,12 @@ async function readJson(response, provider) {
   return payload;
 }
 
+// Video-only pages have no text to answer from.
+const VIDEO_SITES = /(?:^|\.)(?:youtube\.com|youtu\.be|youtube-nocookie\.com|vimeo\.com|dailymotion\.com|tiktok\.com|instagram\.com|moj\.(?:com|in)|sharechat\.com)$/i;
+function isVideoResult(link) {
+  return VIDEO_SITES.test(link.hostname) || /(?:^|\.)facebook\.com$/i.test(link.hostname) && /\/(?:watch|reel|videos?)\b/i.test(link.pathname);
+}
+
 function providerKeyError(provider, variable) {
   return new IntegrationError(`${provider} is not configured. Add ${variable} to .env and restart the server.`, 503);
 }
@@ -80,7 +86,7 @@ async function searchWeb(query, language = "en", fetchImpl = fetch) {
     q: query.trim(),
     gl: "in",
     hl: language === "te" ? "te" : "en",
-    num: "5",
+    num: "10", // some are dropped below; at most five are used
   });
   let response;
   try {
@@ -90,7 +96,7 @@ async function searchWeb(query, language = "en", fetchImpl = fetch) {
   }
   const payload = await readJson(response, "SerpAPI");
   const results = Array.isArray(payload.organic_results) ? payload.organic_results : [];
-  return results.slice(0, 5).flatMap((item) => {
+  return results.flatMap((item) => {
     if (!item || typeof item.title !== "string" || typeof item.link !== "string") return [];
     let link;
     try {
@@ -98,13 +104,13 @@ async function searchWeb(query, language = "en", fetchImpl = fetch) {
     } catch {
       return [];
     }
-    if (!["http:", "https:"].includes(link.protocol)) return [];
+    if (!["http:", "https:"].includes(link.protocol) || isVideoResult(link)) return [];
     return [{
       title: item.title.slice(0, 240),
       link: link.toString(),
       snippet: typeof item.snippet === "string" ? item.snippet.slice(0, 800) : "",
     }];
-  });
+  }).slice(0, 5);
 }
 
 // Cuts long text into pieces the translate API accepts, at sentence ends (or spaces) where possible.
