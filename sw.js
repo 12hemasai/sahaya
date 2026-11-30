@@ -1,6 +1,6 @@
 "use strict";
 
-const CACHE_NAME = "sahaya-shell-v33";
+const CACHE_NAME = "sahaya-shell-v34";
 const APP_SHELL = ["/", "/style.css", "/app.js", "/i18n.js", "/reminder-intents.js", "/manifest.webmanifest", "/icon.svg"];
 const AUDIO_MANIFEST = "/audio/manifest.json";
 

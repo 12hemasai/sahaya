@@ -234,6 +234,16 @@ function createTts({
     throw new TtsError("VANI's natural voice is not available right now.", 503);
   }
 
+  // Stops speech still being made for this page's earlier replies. Never fails.
+  async function cancel({ session, turn } = {}) {
+    let url = String(env.LOCAL_TTS_URL || "").trim();
+    while (url.endsWith("/")) url = url.slice(0, -1);
+    if (!url || !session) return;
+    try {
+      await fetchImpl(`${url}/cancel`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ session, turn }), signal: AbortSignal.timeout(2000) });
+    } catch { /* it finishes by itself */ }
+  }
+
   // `ready` is true when at least one server voice is expected to work right now.
   function status() {
     const list = providers.map(({ id, label, health: hasHealthCheck }) => {
@@ -249,7 +259,7 @@ function createTts({
     };
   }
 
-  return { synthesize, status, refreshHealth };
+  return { synthesize, cancel, status, refreshHealth };
 }
 
 module.exports = { createTts, detectAudioType, normalizeText, TtsError };

@@ -60,6 +60,7 @@ DEFAULT_DESCRIPTION = os.environ.get("TTS_VOICE_DESCRIPTION") or (
 MAX_CHARS = int(os.environ.get("TTS_MAX_CHARS") or "1200")
 CHUNK_CHARS = 220  # Parler-TTS sounds best on sentence-sized pieces
 PAUSE_SECONDS = 0.18
+FRAMES_PER_SECOND = 86  # Parler-TTS: decoder steps per second of audio
 
 model = ParlerTTSForConditionalGeneration.from_pretrained(MODEL_ID).to(DEVICE)
 model.eval()
@@ -139,17 +140,26 @@ def generate(text: str, description: str, session: str | None = None, turn: int 
         if superseded(session, turn):
             raise Cancelled
         prompt_inputs = tokenizer(chunk, return_tensors="pt").to(DEVICE)
-        with torch.inference_mode():
-            generation = model.generate(
-                input_ids=description_inputs.input_ids,
-                attention_mask=description_inputs.attention_mask,
-                prompt_input_ids=prompt_inputs.input_ids,
-                prompt_attention_mask=prompt_inputs.attention_mask,
-                stopping_criteria=StoppingCriteriaList([StopWhenSuperseded(session, turn)]),
-            )
-        if superseded(session, turn):
-            raise Cancelled
-        pieces.append(generation.cpu().numpy().squeeze().astype(np.float32))
+        # The model sometimes does not stop by itself: cap each piece at a generous length for its text,
+        # and try once more if it ran into the cap.
+        cap = min(2500, int(FRAMES_PER_SECOND * (len(chunk) / 7 + 2.5)))
+        for attempt in range(2):
+            with torch.inference_mode():
+                generation = model.generate(
+                    input_ids=description_inputs.input_ids,
+                    attention_mask=description_inputs.attention_mask,
+                    prompt_input_ids=prompt_inputs.input_ids,
+                    prompt_attention_mask=prompt_inputs.attention_mask,
+                    max_new_tokens=cap,
+                    stopping_criteria=StoppingCriteriaList([StopWhenSuperseded(session, turn)]),
+                )
+            if superseded(session, turn):
+                raise Cancelled
+            audio = generation.cpu().numpy().squeeze().astype(np.float32)
+            if audio.size < (cap - 20) / FRAMES_PER_SECOND * SAMPLE_RATE:
+                break
+            print(f"The voice ran past {cap} steps for {len(chunk)} characters (attempt {attempt + 1}).", flush=True)
+        pieces.append(audio)
         pieces.append(pause)
     return np.concatenate(pieces[:-1]) if pieces else np.zeros(1, dtype=np.float32)
 
@@ -190,6 +200,18 @@ def translate(request: TranslateRequest):
         raise HTTPException(status_code=503, detail=f"Translation is {translator.state['status']}.")
     text, milliseconds = translator.translate(request.text, request.source, request.target)
     return {"translated_text": text, "ms": milliseconds}
+
+
+class CancelRequest(BaseModel):
+    session: str = Field(min_length=1, max_length=64)
+    turn: int = Field(ge=0)
+
+
+@app.post("/cancel")
+def cancel(request: CancelRequest):
+    """The person asked something new: stop speech being made for this page's earlier replies."""
+    newest_turn[request.session] = max(newest_turn.get(request.session, 0), request.turn)
+    return {"ok": True}
 
 
 @app.post("/synthesize")

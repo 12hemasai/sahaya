@@ -225,6 +225,13 @@ function requireUser(request, response) {
   return user;
 }
 
+// Which page is speaking, and its reply number (see tts.js). Pages of other people can never match.
+function speakerFrom(user, payload) {
+  const session = typeof payload.session === "string" && /^[A-Za-z0-9-]{8,64}$/.test(payload.session) ? `${user.id.slice(0, 8)}:${payload.session}`.slice(0, 64) : "";
+  const turn = Number.isSafeInteger(payload.turn) && payload.turn >= 0 ? payload.turn : 0;
+  return session ? { session, turn } : {};
+}
+
 async function handleAccountApi(request, response, pathname, url) {
   if (!["GET", "HEAD"].includes(request.method) && !isSameOrigin(request)) {
     sendJson(response, 403, { error: "This request must come from SAHAYA itself." });
@@ -308,13 +315,16 @@ async function handleAccountApi(request, response, pathname, url) {
         await handleChat(request, response, user);
         return true;
       }
+      if (pathname === "/api/voice/cancel" && request.method === "POST") {
+        await tts.cancel(speakerFrom(user, await readApiPayload(request)));
+        sendJson(response, 200, { ok: true });
+        return true;
+      }
       if (pathname === "/api/voice/speech" && request.method === "POST") {
         const payload = await readApiPayload(request);
         let result;
         try {
-          const session = typeof payload.session === "string" && /^[A-Za-z0-9-]{8,64}$/.test(payload.session) ? `${user.id}:${payload.session}`.slice(0, 64) : "";
-          const turn = Number.isSafeInteger(payload.turn) && payload.turn >= 0 ? payload.turn : 0;
-          result = await tts.synthesize(payload.text, session ? { session, turn } : {});
+          result = await tts.synthesize(payload.text, speakerFrom(user, payload));
         } catch (error) {
           sendVoiceUnavailable(response, error);
           return true;

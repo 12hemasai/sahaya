@@ -33,7 +33,7 @@ Without them, nothing breaks:
 | Open questions (`ai` profile) | A polite message that offers reminders and SOS |
 | Current events (`SERPAPI_API_KEY`) | The AI answers alone, says it cannot check today's information, and adds a note |
 
-The voice model [ai4bharat/indic-parler-tts](https://huggingface.co/ai4bharat/indic-parler-tts) is gated: accept its terms on Hugging Face, then put a read token in `.env` as `HF_TOKEN`.
+The voice model [ai4bharat/indic-parler-tts](https://huggingface.co/ai4bharat/indic-parler-tts) and the translation models [indictrans2-indic-en-dist-200M](https://huggingface.co/ai4bharat/indictrans2-indic-en-dist-200M) and [indictrans2-en-indic-dist-200M](https://huggingface.co/ai4bharat/indictrans2-en-indic-dist-200M) are gated: accept the terms of all three on Hugging Face, then put a read token in `.env` as `HF_TOKEN`. Without the translation models the voice still works.
 
 See [DEPLOY.md](DEPLOY.md) for HTTPS, public hosting and CPU vs GPU for the voice model.
 
@@ -62,25 +62,31 @@ Install Node.js 24.9 or newer, then run `npm start` and open <http://127.0.0.1:4
 | Change a time | "Move my BP reminder to 9 pm" | |
 | Delete | "Delete my BP reminder" | |
 
-The microphone uses the browser's speech recognition: `en-IN`, or `te-IN` when the Telugu switch is on. This works in Chrome and Edge. Browsers only allow the microphone on `https://` pages or `http://localhost`, so phones need HTTPS (see DEPLOY.md). You can always type the same commands instead.
+The microphone uses the browser's speech recognition: `en-IN`, or `te-IN` when the Telugu switch is on. Sarvam is only a spare, dropped for the session if it fails. This works in Chrome and Edge. Browsers only allow the microphone on `https://` pages or `http://localhost`, so phones need HTTPS (see DEPLOY.md). You can always type the same commands instead.
 
 ## How VANI answers questions
 
-Reminder and SOS commands are handled in the app. Other questions go to `POST /api/chat`:
+Reminder and SOS commands are handled in the app. Everything else goes to `POST /api/chat`:
+
+1. **Telugu question → English** with AI4Bharat IndicTrans2 (free, in the voice service), then Sarvam if it has credits.
+2. **Search** (SerpAPI) with exactly what was said, for every factual question. News, nearby places and thin results also search the original Telugu. Greetings are not searched, video-only pages are dropped, and results are kept for 30 minutes.
+3. **Ollama answers in English** in 2–4 short sentences. It never writes Telugu.
+4. **English answer → Telugu.** A translation that loses a number is refused.
 
 | Situation | What VANI does |
 |---|---|
-| Live information (weather, prices, news, trains, "near me") | SerpAPI search, then Ollama summarises, with sources |
-| Anything else | Ollama answers directly |
+| No translation available | The English answer, after "ఈ సమాధానం ఇంగ్లీష్‌లో ఉంది." |
+| Search key missing or search failing | Ollama alone, told not to invent today's data, plus a note |
 | Ollama is down, search worked | Answer built from the search snippets |
-| Search key missing or search failing | Ollama only, told not to invent today's data, plus a note |
 | Both down | Polite message offering reminders and SOS |
 
-**Telugu questions with `SARVAM_API_KEY`:** the question is translated to English (Sarvam `sarvam-translate:v1`), answered by the same steps in English, and the answer is translated back to Telugu. Safety lines are fixed Telugu text and are never translated. If the question can't be translated, VANI answers directly in Telugu as before; if only the answer can't be, it is shown in English after a short Telugu line. Translation needs Sarvam credits.
+Safety lines ("consult your doctor", "never share your OTP or PIN") are fixed Telugu text and are never translated. Doses and meat, egg or alcohol advice are removed from health answers. Timeouts: 30 s for Ollama, 10 s for search, 25 s for IndicTrans2 and 10 s for Sarvam.
 
-Timeouts are 30 s for Ollama, 10 s for search and 10 s for each translation. Health answers end with "please consult your doctor" and sentences containing doses are removed. OTP, PIN and bank questions always end with "never share your OTP or PIN".
+**Known limit:** answers come from web results and a small local model, so they can be wrong. Don't rely on them for medical facts.
 
-**Known limit without Sarvam translation:** on a CPU, the small local model answers in Telugu in about 16–29 seconds, and its Telugu can be awkward or wrong. English answers are faster and clearer. Don't rely on it for medical facts.
+## Conversation on screen
+
+Words appear while the person speaks, then as chat bubbles (మీరు / వాణి) with a replay button, the searched text (వెతికినది) and source links. Reminder and SOS results appear too. It is kept for the page only: a refresh or **కొత్త సంభాషణ** clears it.
 
 ## Environment variables
 
@@ -94,13 +100,15 @@ All are optional. Copy `.env.example` to `.env` to change them. `.env` is git-ig
 | `PUBLIC_ORIGIN` | | Public address (e.g. `https://sahaya.example.com`); changes are only accepted from it |
 | `OLLAMA_URL`, `OLLAMA_MODEL` | `http://127.0.0.1:11434`, `qwen3:4b-instruct` (Docker: `qwen3:1.7b`) | AI chat |
 | `OLLAMA_TIMEOUT_MS`, `SEARCH_TIMEOUT_MS` | `30000`, `10000` | How long to wait for the AI and the search |
+| `LOCAL_TRANSLATE_TIMEOUT_MS`, `SARVAM_TRANSLATE_TIMEOUT_MS` | `25000`, `10000` | How long to wait for each translator |
 | `SERPAPI_API_KEY` | | Web search for current events |
-| `SARVAM_API_KEY` | | Better Telugu answers (translation), Sarvam voice as a fallback, and English speech recognition |
+| `SARVAM_API_KEY` | | Spare translator, voice and English speech recognition (needs credits) |
 | `SARVAM_TTS_MODEL`, `SARVAM_TTS_EN_SPEAKER` | `bulbul:v4-flash` | Sarvam voice choice |
 | `LOCAL_TTS_URL` | (Docker: `http://tts:8001`) | Self-hosted Indic Parler-TTS service |
 | `LOCAL_TTS_VOICE`, `LOCAL_TTS_TIMEOUT_MS` | Lalitha; `60000` | Voice description and how long to wait for it |
 | `TTS_CACHE_DIR` | `./data/tts-cache` | Cache of generated speech (`off` to disable) |
 | `SAHAYA_ALLOW_BROWSER_TTS` | `false` | The browser's own voice as the last fallback |
+| `TTS_QUANTIZE` | `1` | int8 voice on CPU, about twice as fast (`0` = full precision) |
 | `TTS_DEVICE`, `TTS_VOICE_DESCRIPTION`, `TTS_MODEL_ID`, `TTS_MAX_CHARS`, `HF_TOKEN` | | Settings for the voice service container |
 
 Blank values and obvious placeholders (`your-…-here`, `PASTE_…_HERE`) count as "not set".
@@ -114,12 +122,12 @@ Blank values and obvious placeholders (`your-…-here`, `PASTE_…_HERE`) count 
 
 Generated speech is cached by text and voice, so a phrase is generated only once.
 
-**Measured on a 16 GB laptop without an NVIDIA GPU:** "వాణికి స్వాగతం" took 17–20 s to generate and a 94-character Telugu sentence 77–80 s. Recorded clips and repeated sentences play at once. A sentence that takes longer than `LOCAL_TTS_TIMEOUT_MS` (60 s) is shown as text, so raise it to `180000` on a slow CPU.
+**Measured on a 16 GB laptop without an NVIDIA GPU** (int8 voice): about 5 seconds of work per second of speech. For a typical new answer Lalitha starts 21–25 s after the text appears; recorded clips and repeated sentences play at once. A sentence that takes longer than `LOCAL_TTS_TIMEOUT_MS` (60 s) is shown as text, so set `180000` on a slow CPU. A newer reply stops speech still being made for an older one.
 
 ## Privacy
 
 - Reminders, history, trusted contact and SOS alerts are stored in SQLite and visible only to the signed-in account. Deleting the account deletes them.
-- Conversation text stays in the browser session and isn't saved to the database. With a Sarvam key, recent Telugu messages and their English versions are kept in server memory until it restarts, so follow-up questions work. SAHAYA doesn't record or store microphone audio.
+- Conversation text stays in the browser session and isn't saved to the database. Recent Telugu messages and their English versions are kept in server memory until it restarts, so follow-up questions work. SAHAYA doesn't record or store microphone audio.
 - The browser's speech recognition may send audio to the browser maker (for example Google in Chrome). Sarvam and SerpAPI, when configured, receive the text or audio you send them.
 - The database is **not encrypted at rest**. Don't put real personal information into a public demo.
 - SAHAYA is not a clinician. It never chooses a medicine or dose. "Taken" is only recorded when you say it or tap it.

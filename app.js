@@ -1543,6 +1543,8 @@ async function sendMessage(text) {
   requestPending = true;
   const id = conversationId;
   stopSpeaking();
+  // Free the computer for the new answer: speech still being made for the last one is not needed.
+  if (serverVoiceUsable()) void api("/api/voice/cancel", { method: "POST", body: { session: speechSession, turn: speechPlaybackId } }).catch(() => {});
   conversation.push({ role: "user", content: message });
   addMessage("user", message);
   updateSafetyBanner(message);

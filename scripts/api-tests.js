@@ -98,6 +98,7 @@ const DATA_ENDPOINTS = [
   ["DELETE", "/api/trusted-contact"],
   ["POST", "/api/chat", { messages: [{ role: "user", content: "hi" }] }],
   ["POST", "/api/voice/speech", { text: "hi" }],
+  ["POST", "/api/voice/cancel", { session: "page-12345", turn: 1 }],
   ["POST", "/api/voice/transcribe", { audioBase64: "eA==", mimeType: "audio/webm" }],
   ["GET", "/api/sos"],
   ["POST", "/api/sos", { source: "voice" }],
@@ -291,6 +292,8 @@ async function serverVoiceTests() {
       () => voice.calls.length === before + 1 || `voice service called ${voice.calls.length - before} times`);
     await check("Local voice service receives the voice description and mp3 format", Promise.resolve({ status: 200 }), 200,
       () => (voice.calls.at(-1)?.format === "mp3" && typeof voice.calls.at(-1)?.voice === "string") || JSON.stringify(voice.calls.at(-1)));
+    await check("Cancel earlier speech → 200, even if the voice service does not know it", user.call("POST", "/api/voice/cancel", { session: "page-12345", turn: 2 }), 200);
+    await check("Cancel with nonsense → 200, nothing breaks", user.call("POST", "/api/voice/cancel", { session: 5, turn: "x" }), 200);
     await check("Speech text over 2,500 characters → 400", user.call("POST", "/api/voice/speech", { text: "x".repeat(2501) }), 400);
     await check("Generated audio is cached on disk", Promise.resolve({ status: 200 }), 200, () => {
       const dir = path.join(server.tmp, "tts-cache");
